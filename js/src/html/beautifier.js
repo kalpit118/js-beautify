@@ -266,6 +266,15 @@ function Beautifier(source_text, options, js_beautify, css_beautify) {
   this._is_element_brace_style_end_expand = (this._options.element_brace_style === 'end-expand');
 }
 
+Beautifier.prototype._is_removable_comment = function(raw_token) {
+  return this._options.remove_comments &&
+    raw_token.type === TOKEN.COMMENT &&
+    !raw_token.directives &&
+    (raw_token.text.startsWith('<!--') ||
+      raw_token.text.startsWith('{{!') ||
+      raw_token.text.startsWith('{{~!'));
+};
+
 Beautifier.prototype.beautify = function() {
 
   // if disabled, return the input unchanged.
@@ -300,8 +309,34 @@ Beautifier.prototype.beautify = function() {
   this._tag_stack = new TagStack(printer);
 
   var parser_token = null;
+  var removed_comment = false;
+  var removed_newlines = 0;
+  var removed_whitespace = '';
   var raw_token = tokens.next();
   while (raw_token.type !== TOKEN.EOF) {
+    if (this._is_removable_comment(raw_token)) {
+      removed_comment = true;
+      if (raw_token.newlines > removed_newlines) {
+        removed_newlines = raw_token.newlines;
+      }
+      if (!removed_whitespace && raw_token.whitespace_before) {
+        removed_whitespace = raw_token.whitespace_before;
+      }
+      raw_token = tokens.next();
+      continue;
+    }
+
+    if (removed_comment) {
+      if (removed_newlines > raw_token.newlines) {
+        raw_token.newlines = removed_newlines;
+      }
+      if (raw_token.newlines === 0 && !raw_token.whitespace_before && removed_whitespace) {
+        raw_token.whitespace_before = removed_whitespace;
+      }
+      removed_comment = false;
+      removed_newlines = 0;
+      removed_whitespace = '';
+    }
 
     // CDATA sections are content, not tags: keep them inline with the text
     // around them instead of forcing them onto their own line.
@@ -534,28 +569,33 @@ Beautifier.prototype._print_custom_beatifier_text = function(printer, raw_token,
       text[0] === '<' && text.match(/^(<!--|<!\[CDATA\[)/)) {
       var matched = /^(<!--[^\n]*|<!\[CDATA\[)(\n?)([ \t\n]*)([\s\S]*)(-->|]]>)$/.exec(text);
 
-      // if we start to wrap but don't finish, print raw
+      // if we start to wrap but don't finish, print raw (unless remove_comments
+      // is removing closed inline HTML-style JS comments inside <script>)
       if (!matched) {
-        printer.add_raw_token(raw_token);
-        return;
-      }
+        if (!(this._options.remove_comments &&
+            last_tag_token.custom_beautifier_name === 'javascript' &&
+            /^<!--[\s\S]*?-->/.test(text))) {
+          printer.add_raw_token(raw_token);
+          return;
+        }
+      } else {
+        pre = indentation + matched[1] + '\n';
+        text = matched[4];
+        if (matched[5]) {
+          post = indentation + matched[5];
+        }
 
-      pre = indentation + matched[1] + '\n';
-      text = matched[4];
-      if (matched[5]) {
-        post = indentation + matched[5];
-      }
+        // if there is at least one empty line at the end of this text, strip it
+        // we'll be adding one back after the text but before the containing tag.
+        text = text.replace(/\n[ \t]*$/, '');
 
-      // if there is at least one empty line at the end of this text, strip it
-      // we'll be adding one back after the text but before the containing tag.
-      text = text.replace(/\n[ \t]*$/, '');
-
-      if (matched[2] || matched[3].indexOf('\n') !== -1) {
-        // if the first line of the non-comment text has spaces
-        // use that as the basis for indenting in null case.
-        matched = matched[3].match(/[ \t]+$/);
-        if (matched) {
-          raw_token.whitespace_before = matched[0];
+        if (matched[2] || matched[3].indexOf('\n') !== -1) {
+          // if the first line of the non-comment text has spaces
+          // use that as the basis for indenting in null case.
+          matched = matched[3].match(/[ \t]+$/);
+          if (matched) {
+            raw_token.whitespace_before = matched[0];
+          }
         }
       }
     }

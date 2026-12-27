@@ -5784,6 +5784,214 @@ exports.test_data = {
       output: '<br/>'
     }]
   }, {
+    name: "remove_comments",
+    description: "https://github.com/beautifier/js-beautify/issues/2331",
+    template: "^^^ $$$",
+    options: [{ name: "remove_comments", value: "true" }],
+    tests: [{
+      comment: 'removes single-line, multiline, and empty HTML comments',
+      input: [
+        '<!-- header -->',
+        '<div>',
+        '    <!--',
+        '      multiline',
+        '    -->',
+        '    <!---->',
+        '    <p>hi</p>',
+        '</div>'
+      ],
+      output: [
+        '<div>',
+        '    <p>hi</p>',
+        '</div>'
+      ]
+    }, {
+      comment: 'preserves inline space when comment had leading space',
+      fragment: true,
+      input: 'Hello <!-- c -->world',
+      output: 'Hello world'
+    }, {
+      comment: 'does not add space when comment had no surrounding whitespace',
+      fragment: true,
+      input: 'Hello<!-- c -->world',
+      output: 'Helloworld'
+    }, {
+      comment: 'collapses empty element with only comment',
+      fragment: true,
+      input: '<div><!-- c --></div>',
+      output: '<div></div>'
+    }, {
+      comment: 'preserves doctype, CDATA, processing instructions, and downlevel-revealed conditionals',
+      input: [
+        '<!doctype html>',
+        '<?xml version="1.0"?>',
+        '<!-- remove me -->',
+        '<div><![CDATA[ <!-- keep --> ]]></div>',
+        '<![if !IE]><span>old</span><![endif]>'
+      ],
+      output: [
+        '<!doctype html>',
+        '<?xml version="1.0"?>',
+        '<div><![CDATA[ <!-- keep --> ]]></div>',
+        '<![if !IE]><span>old</span>',
+        '<![endif]>'
+      ]
+    }, {
+      comment: 'removes handlebars comments when indent_handlebars is true (default)',
+      input: '<div>{{!-- block comment --}}{{! short comment }}<span>hi</span></div>',
+      output: '<div><span>hi</span></div>'
+    }, {
+      comment: 'removes handlebars tilde comments',
+      fragment: true,
+      input: '<div>{{~!-- comment --}}{{!-- c --~}}{{~!-- d --~}}{{~! e }}<span>hi</span></div>',
+      output: '<div><span>hi</span></div>'
+    }, {
+      comment: 'preserves handlebars comment text inside attribute values',
+      fragment: true,
+      unchanged: '<div data-x="{{!-- keep --}}">x</div>'
+    }, {
+      comment: 'removes comments inside svg and math elements',
+      fragment: true,
+      input: '<svg><!-- svg c --><path d="M0 0" /></svg><math><!-- math c --><mi>x</mi></math>',
+      output: '<svg>\n    <path d="M0 0" />\n</svg><math>\n    <mi>x</mi>\n</math>'
+    }, {
+      comment: 'removes multiple adjacent comments cleanly',
+      fragment: true,
+      input: '<div><!-- c1 --><!-- c2 --></div>',
+      output: '<div></div>'
+    }, {
+      comment: 'propagates remove_comments into module and nested html scripts',
+      input: [
+        '<script type="module">// c\nexport const a=1;</script>',
+        '<script type="text/html"><!-- drop --><div>hi</div></script>'
+      ],
+      output: [
+        '<script type="module">',
+        '    export const a = 1;',
+        '</script>',
+        '<script type="text/html">',
+        '    <div>hi</div>',
+        '</script>'
+      ]
+    }, {
+      comment: 'preserves beautify ignore directive',
+      input: [
+        '<!-- remove -->',
+        '<!-- beautify ignore:start -->',
+        '<!-- keep -->',
+        '<div>  raw  </div>',
+        '<!-- beautify ignore:end -->',
+        '<!-- remove -->'
+      ],
+      output: [
+        '<!-- beautify ignore:start -->',
+        '<!-- keep -->',
+        '<div>  raw  </div>',
+        '<!-- beautify ignore:end -->'
+      ]
+    }, {
+      comment: 'propagates remove_comments into embedded script and style tags',
+      input: [
+        '<style>/* css comment */ a{color:red}</style>',
+        '<script>// js comment\nvar a=1;</script>',
+        '<script type="text/plain">// keep plain</script>'
+      ],
+      output: [
+        '<style>',
+        '    a {',
+        '        color: red',
+        '    }',
+        '</style>',
+        '<script>',
+        '    var a = 1;',
+        '</script>',
+        '<script type="text/plain">// keep plain</script>'
+      ]
+    }, {
+      comment: 'comment-only script and style tags',
+      input: '<script>// only comment</script><style>/* only comment */</style>',
+      output: '<script>\n</script>\n<style>\n</style>'
+    }, {
+      comment: 'preserves comments inside pre, textarea, and attribute values',
+      unchanged: [
+        '<div title="<!-- keep -->">x</div>',
+        '<pre><!-- keep --></pre>',
+        '<textarea><!-- keep --></textarea>'
+      ]
+    }, {
+      comment: 'comment-only HTML returns empty string',
+      fragment: true,
+      input: '<!-- only comment -->',
+      output: ''
+    }, {
+      comment: 'unclosed HTML comment at EOF is removed',
+      fragment: true,
+      input: '<div>hi</div><!-- unclosed',
+      output: '<div>hi</div>'
+    }, {
+      comment: 'HTML-style JS comments inside non-wrapped script tags follow JS SingleLineHTMLOpenComment rules',
+      input: '<script><!-- c -->var a = 1;</script>\n<script><!-- c -->\nvar a = 1;</script>',
+      output: [
+        '<script>',
+        '</script>',
+        '<script>',
+        '    var a = 1;',
+        '</script>'
+      ]
+    }, {
+      comment: 'HTML5 abrupt-closing empty comments <!--> and <!--->',
+      fragment: true,
+      input: '<!--><div>after</div><!---><p>ok</p>',
+      output: '<div>after</div>\n<p>ok</p>'
+    }, {
+      comment: 'downlevel-hidden and modern downlevel-revealed conditionals, template tag, void elements, inline text whitespace',
+      fragment: true,
+      input: [
+        '<!--[if IE]><div>old</div><![endif]-->',
+        '<!--[if !IE]><!--><div>hi</div><!--<![endif]-->',
+        '<template><!-- c --><div>hi</div></template>',
+        '<img src="a"><!-- c --><br><!-- c -->',
+        '<p>one<!-- c -->two</p><p>one <!-- c --> two</p><p>one\n<!-- c -->\ntwo</p>',
+        '<div>{{~! c ~}}<span>hi</span></div>'
+      ],
+      output: [
+        '<div>hi</div>',
+        '<template>',
+        '    <div>hi</div>',
+        '</template>',
+        '<img src="a"><br>',
+        '<p>onetwo</p>',
+        '<p>one two</p>',
+        '<p>one\n    two</p>',
+        '<div><span>hi</span></div>'
+      ]
+    }]
+  }, {
+    name: "remove_comments with per-language override",
+    description: "",
+    template: "^^^ $$$",
+    options: [
+      { name: "remove_comments", value: "true" },
+      { name: "js", value: "{ remove_comments: false }" }
+    ],
+    tests: [{
+      input: '<!-- remove -->\n<script>// keep js\nvar a=1;</script>\n<style>/* remove css */ a{color:red}</style>',
+      output: '<script>\n    // keep js\n    var a = 1;\n</script>\n<style>\n    a {\n        color: red\n    }\n</style>'
+    }]
+  }, {
+    name: "remove_comments with indent_handlebars false",
+    description: "",
+    template: "^^^ $$$",
+    options: [
+      { name: "remove_comments", value: "true" },
+      { name: "indent_handlebars", value: "false" }
+    ],
+    tests: [{
+      fragment: true,
+      input: '<div>{{!-- block --}}{{~!-- tilde --}}{{! short }}<span>hi</span></div>',
+      output: '<div><span>hi</span></div>'
+    }]
+  }, {
     name: "New Test Suite"
   }]
 };

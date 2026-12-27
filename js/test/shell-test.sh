@@ -126,6 +126,37 @@ test_cli_common()
             exit 1
         }
     fi
+
+    # remove_comments option (dashed, underscored, and negated forms)
+    if [ "$CLI_SCRIPT_NAME" = "js-beautify.js" ]; then
+        for RC_FLAG in --remove-comments --remove_comments; do
+            RC_OUT=$(printf '// c\nvar a = 1;\n' | $CLI_SCRIPT $RC_FLAG) || {
+                echo "[$CLI_SCRIPT_NAME $RC_FLAG] Return code should be success."
+                exit 1
+            }
+            [ "$RC_OUT" = 'var a = 1;' ] || {
+                echo "[$CLI_SCRIPT_NAME $RC_FLAG] Output was not as expected: $RC_OUT"
+                exit 1
+            }
+        done
+        RC_OUT=$(printf '// c\nvar a = 1;\n' | $CLI_SCRIPT --remove-comments --no-remove-comments) || exit 1
+        [ "$RC_OUT" = $'// c\nvar a = 1;' ] || {
+            echo "[$CLI_SCRIPT_NAME --no-remove-comments] Output was not as expected: $RC_OUT"
+            exit 1
+        }
+    elif [ "$CLI_SCRIPT_NAME" = "css-beautify.js" ]; then
+        RC_OUT=$(printf '/* c */\na{color:red}\n' | $CLI_SCRIPT --remove-comments) || exit 1
+        [ "$RC_OUT" = $'a {\n    color: red\n}' ] || {
+            echo "[$CLI_SCRIPT_NAME --remove-comments] Output was not as expected: $RC_OUT"
+            exit 1
+        }
+    elif [ "$CLI_SCRIPT_NAME" = "html-beautify.js" ]; then
+        RC_OUT=$(printf '<!-- c -->\n<div>hi</div>\n' | $CLI_SCRIPT --remove-comments) || exit 1
+        [ "$RC_OUT" = '<div>hi</div>' ] || {
+            echo "[$CLI_SCRIPT_NAME --remove-comments] Output was not as expected: $RC_OUT"
+            exit 1
+        }
+    fi
 }
 
 setup_temp()

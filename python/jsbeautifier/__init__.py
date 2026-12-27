@@ -131,6 +131,7 @@ Output options:
                                    NOTE: Line continues until next wrap point is found.
  -n,  --end-with-newline           End output with newline
  --indent-empty-lines              Keep indentation on empty lines
+ --remove-comments                 Remove comments (keeps beautify directives)
  --templating                      List of templating languages (auto,none,django,erb,handlebars,php,smarty,angular) ["auto"] auto = none in JavaScript, all in html
  --editorconfig                    Enable setting configuration from EditorConfig
 
@@ -185,6 +186,7 @@ def main():
                 "operator-position=",
                 "outfile=",
                 "quiet",
+                "remove-comments",
                 "replace",
                 "space-after-anon-function",
                 "space-after-named-function",
@@ -266,6 +268,8 @@ def main():
             js_options.wrap_line_length = int(arg)
         elif opt in ("--indent-empty-lines",):
             js_options.indent_empty_lines = True
+        elif opt in ("--remove-comments",):
+            js_options.remove_comments = True
         elif opt in ("--templating",):
             js_options.templating = arg.split(",")
         elif opt in ("--stdin", "-i"):

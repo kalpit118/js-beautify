@@ -75,6 +75,7 @@ class Options:
         self.editorconfig = False
 
         self.indent_empty_lines = self._get_boolean("indent_empty_lines")
+        self.remove_comments = self._get_boolean("remove_comments")
 
         # valid templating languages ['django', 'erb', 'handlebars', 'php', 'smarty', 'angular']
         # For now, 'auto' = all off for javascript, all except angular on for html (and inline javascript/css).

@@ -6963,6 +6963,393 @@ exports.test_data = {
           ]
         }
       ]
+    }, {
+      name: "remove_comments",
+      description: "https://github.com/beautifier/js-beautify/issues/2331",
+      options: [{ name: "remove_comments", value: "true" }],
+      tests: [{
+        comment: 'single-line comments',
+        input: [
+          '// leading comment',
+          'var a = 1; // inline comment',
+          '// middle comment',
+          'var b = 2;'
+        ],
+        output: [
+          'var a = 1;',
+          'var b = 2;'
+        ]
+      }, {
+        comment: 'block and multiline comments',
+        input: [
+          '/* header */',
+          'var a = /* inline */ 1;',
+          '/**',
+          ' * JSDoc comment',
+          ' */',
+          'var b = 2;'
+        ],
+        output: [
+          'var a = 1;',
+          'var b = 2;'
+        ]
+      }, {
+        comment: 'PR #2526 regression: regex literals containing comment-like sequences',
+        unchanged: 'x = /\\\\/\\\\//.test(s);\ny();'
+      }, {
+        comment: 'PR #2526 regression: regex literals with /* and */',
+        input: 'var r = /\\\\/\\\\*.*\\\\*\\\\//gi; // comment\nfoo();',
+        output: 'var r = /\\\\/\\\\*.*\\\\*\\\\//gi;\nfoo();'
+      }, {
+        comment: 'PR #2526 regression: blank lines and comment syntax inside template literals',
+        unchanged: 'const s = `line1\n\n// not a comment\n\n/* also not */\n\nline2`;'
+      }, {
+        comment: 'strings with URLs, comment syntax, and escaped quotes',
+        input: [
+          'var u = "https://example.com"; // comment',
+          "var v = \\'/* not comment */\\';",
+          'var w = "foo\\\\" // bar"; /* comment */'
+        ],
+        output: [
+          'var u = "https://example.com";',
+          "var v = \\'/* not comment */\\';",
+          'var w = "foo\\\\" // bar";'
+        ]
+      }, {
+        comment: 'template literal expressions with comments',
+        fragment: true,
+        input: 'const s = `a ${/* c */ x} b ${return/*c*/1} c ${a /*\n*/ + b}`;',
+        output: 'const s = `a ${x} b ${return 1} c ${a\n + b}`;'
+      }, {
+        comment: 'nested template strings with comments',
+        input: 'const s = `outer ${`inner ${/* c */ y}`} end`;',
+        output: 'const s = `outer ${`inner ${y}`} end`;'
+      }, {
+        comment: 'unclosed template string with comment inside interpolation',
+        input: 'const s = `a ${/* c */ x',
+        output: 'const s = `a ${x'
+      }, {
+        comment: 'template literal token-boundary safety (integer dot, trailing dot, string+keyword, punctuators, preserve/ignore)',
+        fragment: true,
+        input: [
+          'const a = `${1/*c*/.toString()}`;',
+          'const a2 = `${1./*c*/toString()}`;',
+          'const a3 = `${0xff/*c*/.toString()}`;',
+          'const a4 = `${1e2/*c*/.toString()}`;',
+          'const b = `${"a"/*c*/in/*c*/o}`;',
+          'const c = `${x/*c*/=/*c*/=y}`;',
+          'const d = `${x/*c*/+/*c*/+y}`;',
+          'const e = `${x/*c*/-/*c*/-y}`;',
+          'const f = `${/* beautify preserve:start */ /* keep */ x /* beautify preserve:end */ /* drop */ y}`;',
+          'const g = `${/*c1*//*c2*/x}`;',
+          'const h = `${/* drop */ /* beautify ignore:start */ /* keep */ x /* beautify ignore:end */}`;'
+        ],
+        output: [
+          'const a = `${1 .toString()}`;',
+          'const a2 = `${1. toString()}`;',
+          'const a3 = `${0xff.toString()}`;',
+          'const a4 = `${1e2.toString()}`;',
+          'const b = `${"a" in o}`;',
+          'const c = `${x= =y}`;',
+          'const d = `${x+ +y}`;',
+          'const e = `${x- -y}`;',
+          'const f = `${/* beautify preserve:start */ /* keep */ x /* beautify preserve:end */ y}`;',
+          'const g = `${x}`;',
+          'const h = `${/* beautify ignore:start */ /* keep */ x /* beautify ignore:end */}`;'
+        ]
+      }, {
+        comment: 'ASI and control-flow comments (return unary/expr/obj, try/catch/finally, do/while, switch, export/import, tagged template, static async)',
+        input: [
+          'function f() { return /*\n*/ -1; }',
+          'function g() { return /*\n*/ !a; }',
+          'function h() { return /*\n*/ ++a; }',
+          'function i() { return /*\n*/ (a); }',
+          'function j() { return /*\n*/ { a: 1 }; }',
+          'try { a(); } /* c1 */ catch (e) { b(); } /* c2 */ finally { c(); }',
+          'do { x(); } /* c */ while (y);',
+          'switch (x) { case /* c1 */ 1: /* c2 */ break; /* c3 */ default: /* c4 */ break; }',
+          'export /* c1 */ { a } /* c2 */ from /* c3 */ "b";',
+          'import /* c1 */ (/* c2 */ "a" /* c3 */);',
+          'const s = tag/*c*/`hello ${/*c*/1}`;',
+          'class A { static /* c1 */ async /* c2 */ foo() {} }'
+        ],
+        output: [
+          'function f() {\n    return\n    -1;\n}',
+          '',
+          'function g() {\n    return\n    !a;\n}',
+          '',
+          'function h() {\n    return\n    ++a;\n}',
+          '',
+          'function i() {\n    return\n    (a);\n}',
+          '',
+          'function j() {\n    return\n    {\n        a: 1\n    };\n}',
+          'try {\n    a();\n} catch (e) {\n    b();\n} finally {\n    c();\n}',
+          'do {\n    x();\n} while (y);',
+          'switch (x) {\n    case 1:\n        break;\n    default:\n        break;\n}',
+          'export {\n    a\n}\nfrom "b";',
+          'import("a");',
+          'const s = tag`hello ${1}`;',
+          'class A {\n    static async foo() {}\n}'
+        ]
+      }, {
+        comment: 'regex literals after void, await, export default, delete, new vs dot member division',
+        input: [
+          'void /\\\\/\\\\//.test(s); // c',
+          'async function f() {',
+          '    await /\\\\/\\\\//.test(s); // c',
+          '}',
+          'export default /\\\\/\\\\//.test(s); // c',
+          'delete /\\\\/\\\\//; // c',
+          'new /\\\\/\\\\//; // c',
+          'obj.void / 2; // c',
+          'obj.delete / 2; // c'
+        ],
+        output: [
+          'void /\\\\/\\\\//.test(s);',
+          'async function f() {',
+          '    await /\\\\/\\\\//.test(s);',
+          '}',
+          'export default /\\\\/\\\\//.test(s);',
+          'delete /\\\\/\\\\//;',
+          'new /\\\\/\\\\//;',
+          'obj.void / 2;',
+          'obj.delete / 2;'
+        ]
+      }, {
+        comment: 'U+2028 inside block comment preserves ASI newline',
+        fragment: true,
+        input: 'return /*\u2028*/ 42;',
+        output: 'return\n42;'
+      }, {
+        comment: 'division after postfix ++ and TS non-null !',
+        input: 'a++ / b; // c\nc! / 2; // d',
+        output: 'a++ / b;\nc! / 2;'
+      }, {
+        comment: 'HTML-style comments in JS vs decrement comparison',
+        input: [
+          '<!-- html comment in js',
+          'var a = 1;',
+          '-->',
+          'if (n-- > 0) foo();'
+        ],
+        output: [
+          'var a = 1;',
+          'if (n-- > 0) foo();'
+        ]
+      }, {
+        comment: 'shebang and #include directives are TOKEN.UNKNOWN and must be kept',
+        fragment: true,
+        input: [
+          '#!/usr/bin/env node',
+          '// remove me',
+          '#include "foo.js"',
+          'console.log(1);'
+        ],
+        output: [
+          '#!/usr/bin/env node',
+          '',
+          '#include "foo.js"',
+          '',
+          'console.log(1);'
+        ]
+      }, {
+        comment: 'beautify ignore directive is preserved',
+        input: [
+          '// remove before',
+          '/* beautify ignore:start */',
+          '// keep inside ignore',
+          '{raw{content}}',
+          '/* beautify ignore:end */',
+          '// remove after',
+          'var a = 1;'
+        ],
+        output: [
+          '/* beautify ignore:start */',
+          '// keep inside ignore',
+          '{raw{content}}',
+          '/* beautify ignore:end */',
+          'var a = 1;'
+        ]
+      }, {
+        comment: 'beautify preserve directive keeps comments inside while stripping outside',
+        input: [
+          '// remove before',
+          '/* beautify preserve:start */',
+          '// keep inside preserve',
+          'var x =   1;',
+          '/* beautify preserve:end */',
+          '// remove after',
+          'var y = 2;'
+        ],
+        output: [
+          '/* beautify preserve:start */',
+          '// keep inside preserve',
+          'var x =   1;',
+          '/* beautify preserve:end */',
+          'var y = 2;'
+        ]
+      }, {
+        comment: 'unclosed beautify ignore directive is preserved',
+        input: [
+          '// remove me',
+          '/* beautify ignore:start */',
+          '// keep forever'
+        ],
+        output: [
+          '/* beautify ignore:start */',
+          '// keep forever'
+        ]
+      }, {
+        comment: 'ASI safety: multiline block comment acts as line terminator',
+        input: 'return /*\n*/ 42;',
+        output: 'return\n42;'
+      }, {
+        comment: 'ASI safety: throw, break, continue, postfix ++',
+        input: [
+          'function f() {',
+          '    throw /*\n*/ err;',
+          '}',
+          'a /*\n*/ ++b;'
+        ],
+        output: [
+          'function f() {',
+          '    throw',
+          '    err;',
+          '}',
+          'a',
+          '++b;'
+        ]
+      }, {
+        comment: 'token separation when only a comment separates tokens',
+        input: 'var/*c*/x = a/*c*/+/*c*/+b;\nvar y = a/*c*/in/*c*/b;\nvar z = 1/*c*/.toString();',
+        output: 'var x = a + +b;\nvar y = a in b;\nvar z = 1 .toString();'
+      }, {
+        comment: 'empty block containing only comments collapses cleanly',
+        input: [
+          'function foo() {',
+          '    // only a comment',
+          '}',
+          'function bar() {',
+          '    /* multiline',
+          '       comment */',
+          '}'
+        ],
+        output: [
+          'function foo() {}',
+          '',
+          'function bar() {}'
+        ]
+      }, {
+        comment: 'comment between closing brace and else',
+        input: [
+          'if (a) {',
+          '    b();',
+          '} // comment',
+          'else {',
+          '    c();',
+          '}'
+        ],
+        output: [
+          'if (a) {',
+          '    b();',
+          '} else {',
+          '    c();',
+          '}'
+        ]
+      }, {
+        comment: 'consecutive blank lines around removed comments collapse to one',
+        input: [
+          'var a = 1;',
+          '',
+          '// comment 1',
+          '',
+          '// comment 2',
+          '',
+          'var b = 2;'
+        ],
+        output: [
+          'var a = 1;',
+          '',
+          'var b = 2;'
+        ]
+      }, {
+        comment: 'comment-only input returns empty string',
+        fragment: true,
+        input: '// only comment\n/* block comment */',
+        output: ''
+      }, {
+        comment: 'unclosed block comment at EOF is removed',
+        fragment: true,
+        input: 'var a = 1; /* unclosed',
+        output: 'var a = 1;'
+      }, {
+        comment: 'comment with U+2028 line separator',
+        fragment: true,
+        input: '// comment\u2028var a = 1;',
+        output: 'var a = 1;'
+      }]
+    }, {
+      name: "remove_comments with preserve_newlines false",
+      description: "ASI newline from multiline block comment is still preserved",
+      options: [
+        { name: "remove_comments", value: "true" },
+        { name: "preserve_newlines", value: "false" }
+      ],
+      tests: [{
+        input: 'return /*\n*/ 42;',
+        output: 'return\n42;'
+      }, {
+        input: 'var a = 1;\n\n// comment\n\nvar b = 2;',
+        output: 'var a = 1;\nvar b = 2;'
+      }]
+    }, {
+      name: "remove_comments with end_with_newline true",
+      description: "",
+      options: [
+        { name: "remove_comments", value: "true" },
+        { name: "end_with_newline", value: "true" }
+      ],
+      tests: [{
+        fragment: true,
+        input: '// only comment',
+        output: '\n'
+      }, {
+        fragment: true,
+        input: 'var a = 1; // comment',
+        output: 'var a = 1;\n'
+      }]
+    }, {
+      name: "remove_comments with brace_style collapse,preserve-inline",
+      description: "",
+      options: [
+        { name: "remove_comments", value: "true" },
+        { name: "brace_style", value: "'collapse,preserve-inline'" }
+      ],
+      tests: [{
+        input: 'var o = { /* c */ a: 1 };',
+        output: 'var o = { a: 1 };'
+      }, {
+        input: 'var o = {\n    // c\n    a: 1\n};',
+        output: 'var o = {\n    a: 1\n};'
+      }]
+    }, {
+      name: "remove_comments false (default) leaves comments intact",
+      description: "",
+      options: [{ name: "remove_comments", value: "false" }],
+      tests: [{
+        unchanged: '// keep comment\nvar a = 1; /* block */'
+      }]
+    }, {
+      name: "remove_comments with comma_first true",
+      description: "",
+      options: [
+        { name: "remove_comments", value: "true" },
+        { name: "comma_first", value: "true" }
+      ],
+      tests: [{
+        input: 'var a = 1, // c\nb = 2;',
+        output: 'var a = 1\n    , b = 2;'
+      }]
     }
   ],
   examples: [{

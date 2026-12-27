@@ -46,11 +46,118 @@ def default_options():
     return BeautifierOptions()
 
 
+def is_removable_comment(token, remove_comments, is_raw):
+    return (
+        remove_comments
+        and not is_raw
+        and token.type in (TOKEN.COMMENT, TOKEN.BLOCK_COMMENT)
+        and not token.directives
+    )
+
+
+def needs_space_between_template_tokens(prev_text, next_text, acorn):
+    if not prev_text or not next_text:
+        return False
+    last_char = prev_text[-1]
+    first_char = next_text[0]
+    if acorn.identifierMatch.match(last_char) and acorn.identifierMatch.match(
+        first_char
+    ):
+        return True
+    if (re.match(r"^\d[\d_]*$", prev_text) and first_char == ".") or (
+        re.match(r"^\d[\d_]*\.$", prev_text) and acorn.identifierMatch.match(first_char)
+    ):
+        return True
+    if last_char in ('"', "'", "`") and acorn.identifierMatch.match(first_char):
+        return True
+    return (
+        (last_char == "+" and first_char in ("+", "="))
+        or (last_char == "-" and first_char in ("-", "=", ">"))
+        or (last_char == "/" and first_char in ("/", "*", "="))
+        or (last_char == "*" and first_char in ("*", "="))
+        or (last_char == "&" and first_char in ("&", "="))
+        or (last_char == "|" and first_char in ("|", "=", ">"))
+        or (last_char == "?" and first_char in ("?", ".", "="))
+        or (last_char == "=" and first_char in ("=", ">"))
+        or (last_char == "!" and first_char == "=")
+        or (last_char == "<" and first_char in ("<", "=", "!"))
+        or (last_char == ">" and first_char in (">", "="))
+        or (last_char in ("%", "^") and first_char == "=")
+        or (last_char == ":" and first_char in (":", "="))
+        or (last_char == "." and first_char == ".")
+    )
+
+
 # The text of a token, after the comments, newlines and whitespace that come before it.
-def text_with_whitespace_before(token):
+def text_with_whitespace_before(
+    token, remove_comments=False, raw_state=None, prev_text="", acorn=None, test_output_raw=False
+):
     text = ""
-    for comment in token.comments_before or []:
-        text += text_with_whitespace_before(comment)
+    newlines = token.newlines
+    had_removed = False
+    removed_block_newline = False
+    last_text = prev_text
+
+    if token.comments_before is not None:
+        for comment in token.comments_before:
+            if is_removable_comment(
+                comment, remove_comments, raw_state["raw"] if raw_state else False
+            ):
+                had_removed = True
+                if comment.newlines > newlines:
+                    newlines = comment.newlines
+                if comment.type == TOKEN.BLOCK_COMMENT and acorn.newline.search(
+                    comment.text
+                ):
+                    removed_block_newline = True
+            else:
+                if had_removed:
+                    comment_newlines = max(comment.newlines, newlines)
+                    if removed_block_newline and comment_newlines == 0:
+                        comment_newlines = 1
+                    comment_ws = comment.whitespace_before
+                    if last_text == "${" and comment_newlines == 0:
+                        comment_ws = ""
+                    elif (
+                        comment_newlines == 0
+                        and not comment_ws
+                        and needs_space_between_template_tokens(
+                            last_text, comment.text, acorn
+                        )
+                    ):
+                        comment_ws = " "
+                    text += "\n" * comment_newlines + comment_ws + comment.text
+                    newlines = token.newlines
+                    had_removed = False
+                    removed_block_newline = False
+                else:
+                    text += text_with_whitespace_before(
+                        comment, False, raw_state, last_text, acorn, test_output_raw
+                    )
+                last_text = comment.text
+                if raw_state is not None and comment.directives:
+                    if comment.directives.get("preserve") == "start":
+                        raw_state["raw"] = True
+                    elif (
+                        raw_state["raw"]
+                        and comment.directives.get("preserve") == "end"
+                    ):
+                        raw_state["raw"] = bool(test_output_raw)
+
+    if had_removed:
+        if removed_block_newline and newlines == 0:
+            newlines = 1
+        ws = token.whitespace_before
+        if last_text == "${" and newlines == 0:
+            ws = ""
+        elif (
+            newlines == 0
+            and not ws
+            and needs_space_between_template_tokens(last_text, token.text, acorn)
+        ):
+            ws = " "
+        return text + "\n" * newlines + ws + token.text
+
     return text + "\n" * token.newlines + token.whitespace_before + token.text
 
 
@@ -155,11 +262,11 @@ def reserved_array(token, words):
 
 # QML declarations such as `property var x`. These words on one line are never
 # valid JavaScript, so they can be kept together without affecting JavaScript.
-def is_qml_property_declaration(token):
+def is_qml_property_declaration(token, has_comments_before):
     if (
         not reserved_array(token, ["var", "let", "const"])
         or token.newlines
-        or token.comments_before is not None
+        or has_comments_before
     ):
         return False
 
@@ -286,6 +393,22 @@ class Beautifier:
         else:
             self.handle_unknown(current_token, preserve_statement_flags)
 
+    def _has_comments_before(self, token):
+        if token is None or token.comments_before is None:
+            return False
+        if not self._options.remove_comments or self._output.raw:
+            return True
+        index = 0
+        comment = token.comments_before.peek(index)
+        while comment is not None:
+            if not is_removable_comment(
+                comment, self._options.remove_comments, self._output.raw
+            ):
+                return True
+            index += 1
+            comment = token.comments_before.peek(index)
+        return False
+
     def handle_whitespace_and_comments(
         self, current_token, preserve_statement_flags=False
     ):
@@ -293,18 +416,41 @@ class Beautifier:
         keep_whitespace = self._options.keep_array_indentation and self.is_array(
             self._flags.mode
         )
+        removed_newlines = 0
+        asi_newline = False
 
         if current_token.comments_before is not None:
             for comment_token in current_token.comments_before:
-                # The cleanest handling of inline comments is to treat them
-                # as though they aren't there.
-                # Just continue formatting and the behavior should be logical.
-                # Also ignore unknown tokens.  Again, this should result in better
-                # behavior.
-                self.handle_whitespace_and_comments(
-                    comment_token, preserve_statement_flags
-                )
-                self.handle_token(comment_token, preserve_statement_flags)
+                if is_removable_comment(
+                    comment_token, self._options.remove_comments, self._output.raw
+                ):
+                    if comment_token.newlines > removed_newlines:
+                        removed_newlines = comment_token.newlines
+                    if (
+                        comment_token.type == TOKEN.BLOCK_COMMENT
+                        and self.acorn.newline.search(comment_token.text)
+                    ):
+                        asi_newline = True
+                else:
+                    if removed_newlines > comment_token.newlines:
+                        comment_token.newlines = removed_newlines
+                    removed_newlines = 0
+                    asi_newline = False
+                    # The cleanest handling of inline comments is to treat them
+                    # as though they aren't there.
+                    # Just continue formatting and the behavior should be logical.
+                    # Also ignore unknown tokens.  Again, this should result in better
+                    # behavior.
+                    self.handle_whitespace_and_comments(
+                        comment_token, preserve_statement_flags
+                    )
+                    self.handle_token(comment_token, preserve_statement_flags)
+
+        if removed_newlines > newlines:
+            newlines = removed_newlines
+
+        if asi_newline and newlines == 0 and current_token.type != TOKEN.END_BLOCK:
+            self.print_newline(preserve_statement_flags=preserve_statement_flags)
 
         if keep_whitespace:
             for i in range(newlines):
@@ -342,6 +488,19 @@ class Beautifier:
     _newline_restricted_tokens = frozenset(
         ["async", "break", "continue", "return", "throw", "yield"]
     )
+
+    _asi_jump_tokens = frozenset(["break", "continue", "return", "throw", "yield"])
+
+    def _has_asi_newline_after_jump(self, current_token):
+        return (
+            reserved_array(self._flags.last_token, self._asi_jump_tokens)
+            and not (
+                self._flags.parent is not None
+                and self._flags.parent.mode == MODE.ObjectLiteral
+                and self._flags.mode == MODE.Statement
+            )
+            and has_newline_before(current_token)
+        )
 
     def allow_wrap_or_preserved_newline(self, current_token, force_linewrap=False):
         # never wrap the first token of a line.
@@ -518,12 +677,17 @@ class Beautifier:
             )
             and reserved_array(self._flags.last_token, self._newline_restricted_tokens)
             and not current_token.newlines
+            and not (
+                self._options.remove_comments
+                and not self._output.raw
+                and has_newline_before(current_token)
+            )
         )
         start = start or (
             reserved_word(self._flags.last_token, "else")
             and not (
                 reserved_word(current_token, "if")
-                and current_token.comments_before is None
+                and not self._has_comments_before(current_token)
             )
         )
         start = start or (
@@ -581,6 +745,8 @@ class Beautifier:
             pass
         else:
             self.handle_whitespace_and_comments(current_token)
+            if self._has_asi_newline_after_jump(current_token):
+                self.print_newline()
 
         next_mode = MODE.Expression
 
@@ -778,6 +944,8 @@ class Beautifier:
 
     def handle_start_block(self, current_token):
         self.handle_whitespace_and_comments(current_token)
+        if self._has_asi_newline_after_jump(current_token):
+            self.print_newline()
 
         # Check if this is a BlockStatement that should be treated as a
         # ObjectLiteral
@@ -845,7 +1013,7 @@ class Beautifier:
 
         empty_braces = (
             (next_token is not None)
-            and next_token.comments_before is None
+            and not self._has_comments_before(next_token)
             and next_token.text == "}"
         )
         empty_anonymous_function = (
@@ -863,7 +1031,11 @@ class Beautifier:
             do_loop = True
             while do_loop:
                 check_token = last_token_of_string(check_token).next
-                if check_token.newlines:
+                if check_token.newlines or (
+                    self._options.remove_comments
+                    and not self._output.raw
+                    and has_newline_before(check_token)
+                ):
                     self._flags.inline_frame = False
 
                 do_loop = check_token.type != TOKEN.EOF and not (
@@ -934,7 +1106,7 @@ class Beautifier:
             self.restore_mode()
 
         empty_braces = (
-            current_token.comments_before is None
+            not self._has_comments_before(current_token)
             and self._flags.last_token.type == TOKEN.START_BLOCK
         )
 
@@ -1076,7 +1248,7 @@ class Beautifier:
                 # before a new function definition, except in arrays
                 if (
                     not self._output.just_added_blankline()
-                    and current_token.comments_before is None
+                    and not self._has_comments_before(current_token)
                 ):
                     self.print_newline()
                     self.print_newline(True)
@@ -1180,7 +1352,9 @@ class Beautifier:
                 self._flags.inline_frame
                 or self._flags.last_token.text == "else "
                 or self._flags.last_token.text == "export"
-                or is_qml_property_declaration(current_token)
+                or is_qml_property_declaration(
+                    current_token, self._has_comments_before(current_token)
+                )
             ):
                 prefix = "SPACE"
             else:
@@ -1293,12 +1467,29 @@ class Beautifier:
         end_token = start_token.closed
         token = start_token
         text = start_token.text
+        raw_state = {"raw": self._output.raw}
+        prev_text = start_token.text
         while token is not end_token and self._tokens.peek().type != TOKEN.EOF:
             token = self._tokens.next()
-            text += text_with_whitespace_before(token)
+            text += text_with_whitespace_before(
+                token,
+                self._options.remove_comments,
+                raw_state,
+                prev_text,
+                self.acorn,
+                self._options.test_output_raw,
+            )
+            prev_text = token.text
         if end_token is None:
             # It is never closed, so it includes everything to the end of the source, also any last comments
-            text += text_with_whitespace_before(self._tokens.peek())
+            text += text_with_whitespace_before(
+                self._tokens.peek(),
+                self._options.remove_comments,
+                raw_state,
+                prev_text,
+                self.acorn,
+                self._options.test_output_raw,
+            )
             self._tokens.peek().comments_before = None
         start_token.type = TOKEN.STRING
         start_token.text = text
@@ -1308,6 +1499,8 @@ class Beautifier:
             current_token.text[0] == "`"
             and current_token.newlines == 0
             and current_token.whitespace_before == ""
+            and not self._has_comments_before(current_token)
+            and not has_newline_before(current_token)
             and (
                 self._flags.last_token.type == TOKEN.WORD
                 or current_token.previous.text == ")"
@@ -1461,17 +1654,29 @@ class Beautifier:
             # The conditional starts the statement if appropriate.
             pass
         elif (
-            current_token.text in ["!", "~"]
-            and has_newline_before(current_token)
-            and not self.is_expression(self._flags.mode)
-            and not self.is_array(self._flags.mode)
-            and (
-                self._flags.last_token.type != TOKEN.OPERATOR
-                or self._flags.last_token.text in ["--", "++"]
+            (
+                current_token.text in ["!", "~"]
+                and not self.is_expression(self._flags.mode)
+                and not self.is_array(self._flags.mode)
+                and (
+                    self._flags.last_token.type != TOKEN.OPERATOR
+                    or self._flags.last_token.text in ["--", "++"]
+                )
+                and self._flags.last_token.type != TOKEN.EQUALS
             )
-            and self._flags.last_token.type != TOKEN.EQUALS
-        ):
-            # A prefix-only operator cannot continue the preceding expression.
+            or (
+                isUnary
+                and reserved_array(
+                    self._flags.last_token, self._newline_restricted_tokens
+                )
+                and not (
+                    self._flags.parent.mode == MODE.ObjectLiteral
+                    and self._flags.mode == MODE.Statement
+                )
+            )
+        ) and has_newline_before(current_token):
+            # A prefix-only operator (or unary +/- after a newline-restricted keyword)
+            # cannot continue the preceding expression.
             self.handle_whitespace_and_comments(current_token)
             self.print_newline()
         else:

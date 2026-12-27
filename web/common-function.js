@@ -86,6 +86,7 @@ function read_settings_from_cookie() {
   $('#e4x').prop('checked', Cookies.get('e4x') === 'on');
   $('#language').val(any(Cookies.get('language'), 'js'));
   $('#indent-empty-lines').prop('checked', Cookies.get('indent-empty-lines') === 'on');
+  $('#remove-comments').prop('checked', Cookies.get('remove-comments') === 'on');
 }
 
 function store_settings_to_cookie() {
@@ -112,6 +113,7 @@ function store_settings_to_cookie() {
   Cookies.set('e4x', $('#e4x').prop('checked') ? 'on' : 'off', opts);
   Cookies.set('language', $('#language').val(), opts);
   Cookies.set('indent-empty-lines', $('#indent-empty-lines').prop('checked') ? 'on' : 'off', opts);
+  Cookies.set('remove-comments', $('#remove-comments').prop('checked') ? 'on' : 'off', opts);
 
 }
 
@@ -224,6 +226,7 @@ function beautify() {
   opts.comma_first = $('#comma-first').prop('checked');
   opts.e4x = $('#e4x').prop('checked');
   opts.indent_empty_lines = $('#indent-empty-lines').prop('checked');
+  opts.remove_comments = $('#remove-comments').prop('checked');
 
   $('#additional-options-error').hide();
   $('#open-issue').hide();

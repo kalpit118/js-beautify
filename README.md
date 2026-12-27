@@ -238,6 +238,7 @@ Beautifier Options:
   -C, --comma-first                 Put commas at the beginning of new line instead of end
   -O, --operator-position           Set operator position (before-newline|after-newline|preserve-newline) [before-newline]
   --indent-empty-lines              Keep indentation on empty lines
+  --remove-comments                 Remove comments (keeps beautify directives)
   --templating                      List of templating languages (auto,django,erb,handlebars,php,smarty,angular) ["auto"] auto = none in JavaScript, all in HTML
 ```
 
@@ -270,6 +271,7 @@ Which correspond to the underscored option keys for both library interfaces
     "comma_first": false,
     "operator_position": "before-newline",
     "indent_empty_lines": false,
+    "remove_comments": false,
     "templating": ["auto"]
 }
 ```

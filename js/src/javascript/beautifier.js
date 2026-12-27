@@ -65,9 +65,9 @@ function reserved_array(token, words) {
 
 // QML declarations such as `property var x`. These words on one line are never
 // valid JavaScript, so they can be kept together without affecting JavaScript.
-function is_qml_property_declaration(token) {
+function is_qml_property_declaration(token, has_comments_before) {
   var property = token.previous;
-  return reserved_array(token, ['var', 'let', 'const']) && !token.newlines && !token.comments_before &&
+  return reserved_array(token, ['var', 'let', 'const']) && !token.newlines && !has_comments_before &&
     property.text === 'property' &&
     (property.newlines > 0 || in_array(property.previous.text, ['', ';', '{', '}', 'readonly', 'default', 'required']));
 }
@@ -143,17 +143,109 @@ function last_token_of_string(token) {
   return (token.type === TOKEN.START_TEMPLATE_STRING && token.closed) || token;
 }
 
+function is_removable_comment(token, remove_comments, is_raw) {
+  return remove_comments && !is_raw &&
+    (token.type === TOKEN.COMMENT || token.type === TOKEN.BLOCK_COMMENT) &&
+    !token.directives;
+}
+
+function needs_space_between_template_tokens(prev_text, next_text) {
+  if (!prev_text || !next_text) {
+    return false;
+  }
+  var last_char = prev_text.charAt(prev_text.length - 1);
+  var first_char = next_text.charAt(0);
+  if (acorn.identifierMatch.test(last_char) && acorn.identifierMatch.test(first_char)) {
+    return true;
+  }
+  if ((/^\d[\d_]*$/.test(prev_text) && first_char === '.') ||
+    (/^\d[\d_]*\.$/.test(prev_text) && acorn.identifierMatch.test(first_char))) {
+    return true;
+  }
+  if ((last_char === '"' || last_char === "'" || last_char === '`') && acorn.identifierMatch.test(first_char)) {
+    return true;
+  }
+  return (last_char === '+' && (first_char === '+' || first_char === '=')) ||
+    (last_char === '-' && (first_char === '-' || first_char === '=' || first_char === '>')) ||
+    (last_char === '/' && (first_char === '/' || first_char === '*' || first_char === '=')) ||
+    (last_char === '*' && (first_char === '*' || first_char === '=')) ||
+    (last_char === '&' && (first_char === '&' || first_char === '=')) ||
+    (last_char === '|' && (first_char === '|' || first_char === '=' || first_char === '>')) ||
+    (last_char === '?' && (first_char === '?' || first_char === '.' || first_char === '=')) ||
+    (last_char === '=' && (first_char === '=' || first_char === '>')) ||
+    (last_char === '!' && first_char === '=') ||
+    (last_char === '<' && (first_char === '<' || first_char === '=' || first_char === '!')) ||
+    (last_char === '>' && (first_char === '>' || first_char === '=')) ||
+    ((last_char === '%' || last_char === '^') && first_char === '=') ||
+    (last_char === ':' && (first_char === ':' || first_char === '=')) ||
+    (last_char === '.' && first_char === '.');
+}
+
 // The text of a token, after the comments, newlines and whitespace that come before it.
-function text_with_whitespace_before(token) {
+function text_with_whitespace_before(token, remove_comments, raw_state, prev_text, test_output_raw) {
   var text = '';
+  var newlines = token.newlines;
+  var had_removed = false;
+  var removed_block_newline = false;
+  var last_text = prev_text;
+
   if (token.comments_before) {
     var index = 0;
     var comment = token.comments_before.peek(index);
     while (comment) {
-      text += text_with_whitespace_before(comment);
+      if (is_removable_comment(comment, remove_comments, raw_state && raw_state.raw)) {
+        had_removed = true;
+        if (comment.newlines > newlines) {
+          newlines = comment.newlines;
+        }
+        if (comment.type === TOKEN.BLOCK_COMMENT && acorn.newline.test(comment.text)) {
+          removed_block_newline = true;
+        }
+      } else {
+        if (had_removed) {
+          var comment_newlines = Math.max(comment.newlines, newlines);
+          if (removed_block_newline && comment_newlines === 0) {
+            comment_newlines = 1;
+          }
+          var comment_ws = comment.whitespace_before;
+          if (last_text === '${' && comment_newlines === 0) {
+            comment_ws = '';
+          } else if (comment_newlines === 0 && !comment_ws && needs_space_between_template_tokens(last_text, comment.text)) {
+            comment_ws = ' ';
+          }
+          text += '\n'.repeat(comment_newlines) + comment_ws + comment.text;
+          newlines = token.newlines;
+          had_removed = false;
+          removed_block_newline = false;
+        } else {
+          text += text_with_whitespace_before(comment, false, raw_state, last_text, test_output_raw);
+        }
+        last_text = comment.text;
+        if (raw_state && comment.directives) {
+          if (comment.directives.preserve === 'start') {
+            raw_state.raw = true;
+          } else if (raw_state.raw && comment.directives.preserve === 'end') {
+            raw_state.raw = !!test_output_raw;
+          }
+        }
+      }
       comment = token.comments_before.peek(++index);
     }
   }
+
+  if (had_removed) {
+    if (removed_block_newline && newlines === 0) {
+      newlines = 1;
+    }
+    var ws = token.whitespace_before;
+    if (last_text === '${' && newlines === 0) {
+      ws = '';
+    } else if (newlines === 0 && !ws && needs_space_between_template_tokens(last_text, token.text)) {
+      ws = ' ';
+    }
+    return text + '\n'.repeat(newlines) + ws + token.text;
+  }
+
   return text + '\n'.repeat(token.newlines) + token.whitespace_before + token.text;
 }
 
@@ -353,20 +445,68 @@ Beautifier.prototype.handle_token = function(current_token, preserve_statement_f
   }
 };
 
+Beautifier.prototype._has_asi_newline_after_jump = function(current_token) {
+  return reserved_array(this._flags.last_token, ['break', 'continue', 'return', 'throw', 'yield']) &&
+    !(this._flags.parent && this._flags.parent.mode === MODE.ObjectLiteral && this._flags.mode === MODE.Statement) &&
+    has_newline_before(current_token);
+};
+
+Beautifier.prototype._has_comments_before = function(token) {
+  if (!token || !token.comments_before) {
+    return false;
+  }
+  if (!this._options.remove_comments || this._output.raw) {
+    return true;
+  }
+  var index = 0;
+  var comment = token.comments_before.peek(index);
+  while (comment) {
+    if (!is_removable_comment(comment, this._options.remove_comments, this._output.raw)) {
+      return true;
+    }
+    comment = token.comments_before.peek(++index);
+  }
+  return false;
+};
+
 Beautifier.prototype.handle_whitespace_and_comments = function(current_token, preserve_statement_flags) {
   var newlines = current_token.newlines;
   var keep_whitespace = this._options.keep_array_indentation && is_array(this._flags.mode);
+  var removed_newlines = 0;
+  var asi_newline = false;
 
   if (current_token.comments_before) {
     var comment_token = current_token.comments_before.next();
     while (comment_token) {
-      // The cleanest handling of inline comments is to treat them as though they aren't there.
-      // Just continue formatting and the behavior should be logical.
-      // Also ignore unknown tokens.  Again, this should result in better behavior.
-      this.handle_whitespace_and_comments(comment_token, preserve_statement_flags);
-      this.handle_token(comment_token, preserve_statement_flags);
+      if (is_removable_comment(comment_token, this._options.remove_comments, this._output.raw)) {
+        if (comment_token.newlines > removed_newlines) {
+          removed_newlines = comment_token.newlines;
+        }
+        if (comment_token.type === TOKEN.BLOCK_COMMENT && acorn.newline.test(comment_token.text)) {
+          asi_newline = true;
+        }
+      } else {
+        if (removed_newlines > comment_token.newlines) {
+          comment_token.newlines = removed_newlines;
+        }
+        removed_newlines = 0;
+        asi_newline = false;
+        // The cleanest handling of inline comments is to treat them as though they aren't there.
+        // Just continue formatting and the behavior should be logical.
+        // Also ignore unknown tokens.  Again, this should result in better behavior.
+        this.handle_whitespace_and_comments(comment_token, preserve_statement_flags);
+        this.handle_token(comment_token, preserve_statement_flags);
+      }
       comment_token = current_token.comments_before.next();
     }
+  }
+
+  if (removed_newlines > newlines) {
+    newlines = removed_newlines;
+  }
+
+  if (asi_newline && newlines === 0 && current_token.type !== TOKEN.END_BLOCK) {
+    this.print_newline(false, preserve_statement_flags);
   }
 
   if (keep_whitespace) {
@@ -548,9 +688,9 @@ Beautifier.prototype.start_of_statement = function(current_token) {
   var start = false;
   start = start || reserved_array(this._flags.last_token, ['var', 'let', 'const']) && current_token.type === TOKEN.WORD;
   start = start || reserved_word(this._flags.last_token, 'do');
-  start = start || (!(this._flags.parent.mode === MODE.ObjectLiteral && this._flags.mode === MODE.Statement)) && reserved_array(this._flags.last_token, newline_restricted_tokens) && !current_token.newlines;
+  start = start || (!(this._flags.parent.mode === MODE.ObjectLiteral && this._flags.mode === MODE.Statement)) && reserved_array(this._flags.last_token, newline_restricted_tokens) && !current_token.newlines && !(this._options.remove_comments && !this._output.raw && has_newline_before(current_token));
   start = start || reserved_word(this._flags.last_token, 'else') &&
-    !(reserved_word(current_token, 'if') && !current_token.comments_before);
+    !(reserved_word(current_token, 'if') && !this._has_comments_before(current_token));
   start = start || (this._flags.last_token.type === TOKEN.END_EXPR && (this._previous_flags.mode === MODE.ForInitializer || this._previous_flags.mode === MODE.Conditional));
   start = start || (this._flags.last_token.type === TOKEN.WORD && this._flags.mode === MODE.BlockStatement &&
     !this._flags.in_case &&
@@ -582,6 +722,9 @@ Beautifier.prototype.handle_start_expr = function(current_token) {
   // The conditional starts the statement if appropriate.
   if (!this.start_of_statement(current_token)) {
     this.handle_whitespace_and_comments(current_token);
+    if (this._has_asi_newline_after_jump(current_token)) {
+      this.print_newline();
+    }
   }
 
   var next_mode = MODE.Expression;
@@ -745,6 +888,9 @@ Beautifier.prototype.handle_end_expr = function(current_token) {
 
 Beautifier.prototype.handle_start_block = function(current_token) {
   this.handle_whitespace_and_comments(current_token);
+  if (this._has_asi_newline_after_jump(current_token)) {
+    this.print_newline();
+  }
 
   // Check if this is should be treated as a ObjectLiteral
   var next_token = this._tokens.peek();
@@ -786,7 +932,7 @@ Beautifier.prototype.handle_start_block = function(current_token) {
     }
   }
 
-  var empty_braces = !next_token.comments_before && next_token.text === '}';
+  var empty_braces = !this._has_comments_before(next_token) && next_token.text === '}';
   var empty_anonymous_function = empty_braces && this._flags.last_word === 'function' &&
     this._flags.last_token.type === TOKEN.END_EXPR;
 
@@ -797,7 +943,7 @@ Beautifier.prototype.handle_start_block = function(current_token) {
     this._flags.inline_frame = true;
     do {
       check_token = last_token_of_string(check_token).next;
-      if (check_token.newlines) {
+      if (check_token.newlines || (this._options.remove_comments && !this._output.raw && has_newline_before(check_token))) {
         this._flags.inline_frame = false;
         break;
       }
@@ -853,7 +999,7 @@ Beautifier.prototype.handle_end_block = function(current_token) {
     this.restore_mode();
   }
 
-  var empty_braces = !current_token.comments_before && this._flags.last_token.type === TOKEN.START_BLOCK;
+  var empty_braces = !this._has_comments_before(current_token) && this._flags.last_token.type === TOKEN.START_BLOCK;
 
   if (this._flags.inline_frame && !empty_braces) { // try inline_frame (only set if this._options.braces-preserve-inline) first
     this._output.space_before_token = true;
@@ -967,7 +1113,7 @@ Beautifier.prototype.handle_word = function(current_token) {
       (this._output.just_added_newline() && !(in_array(this._flags.last_token.text, ['(', '[', '{', ':', '=', ',']) || this._flags.last_token.type === TOKEN.OPERATOR))) {
       // make sure there is a nice clean space of at least one blank line
       // before a new function definition
-      if (!this._output.just_added_blankline() && !current_token.comments_before) {
+      if (!this._output.just_added_blankline() && !this._has_comments_before(current_token)) {
         this.print_newline();
         this.print_newline(true);
       }
@@ -1040,7 +1186,7 @@ Beautifier.prototype.handle_word = function(current_token) {
   }
 
   if (reserved_array(current_token, line_starters) && this._flags.last_token.text !== ')') {
-    if (this._flags.inline_frame || this._flags.last_token.text === 'else' || this._flags.last_token.text === 'export' || is_qml_property_declaration(current_token)) {
+    if (this._flags.inline_frame || this._flags.last_token.text === 'else' || this._flags.last_token.text === 'export' || is_qml_property_declaration(current_token, this._has_comments_before(current_token))) {
       prefix = 'SPACE';
     } else {
       prefix = 'NEWLINE';
@@ -1139,13 +1285,16 @@ Beautifier.prototype.combine_template_string = function(start_token) {
   var end_token = start_token.closed;
   var token = start_token;
   var text = start_token.text;
+  var raw_state = { raw: this._output.raw };
+  var prev_text = start_token.text;
   while (token !== end_token && this._tokens.peek().type !== TOKEN.EOF) {
     token = this._tokens.next();
-    text += text_with_whitespace_before(token);
+    text += text_with_whitespace_before(token, this._options.remove_comments, raw_state, prev_text, this._options.test_output_raw);
+    prev_text = token.text;
   }
   if (!end_token) {
     // It is never closed, so it includes everything to the end of the source, also any last comments
-    text += text_with_whitespace_before(this._tokens.peek());
+    text += text_with_whitespace_before(this._tokens.peek(), this._options.remove_comments, raw_state, prev_text, this._options.test_output_raw);
     this._tokens.peek().comments_before = null;
   }
   start_token.type = TOKEN.STRING;
@@ -1153,7 +1302,9 @@ Beautifier.prototype.combine_template_string = function(start_token) {
 };
 
 Beautifier.prototype.handle_string = function(current_token) {
-  if (current_token.text.startsWith("`") && current_token.newlines === 0 && current_token.whitespace_before === '' && (current_token.previous.text === ')' || this._flags.last_token.type === TOKEN.WORD)) {
+  if (current_token.text.startsWith("`") && current_token.newlines === 0 && current_token.whitespace_before === '' &&
+    !this._has_comments_before(current_token) && !has_newline_before(current_token) &&
+    (current_token.previous.text === ')' || this._flags.last_token.type === TOKEN.WORD)) {
     //Conditional for detectign backtick strings
   } else if (this.start_of_statement(current_token)) {
     // The conditional starts the statement if appropriate.
@@ -1269,10 +1420,13 @@ Beautifier.prototype.handle_operator = function(current_token) {
 
   if (this.start_of_statement(current_token)) {
     // The conditional starts the statement if appropriate.
-  } else if (in_array(current_token.text, ['!', '~']) && has_newline_before(current_token) && !is_expression(this._flags.mode) && !is_array(this._flags.mode) &&
-    (this._flags.last_token.type !== TOKEN.OPERATOR || in_array(this._flags.last_token.text, ['--', '++'])) &&
-    this._flags.last_token.type !== TOKEN.EQUALS) {
-    // A prefix-only operator cannot continue the preceding expression.
+  } else if ((in_array(current_token.text, ['!', '~']) && !is_expression(this._flags.mode) && !is_array(this._flags.mode) &&
+      (this._flags.last_token.type !== TOKEN.OPERATOR || in_array(this._flags.last_token.text, ['--', '++'])) &&
+      this._flags.last_token.type !== TOKEN.EQUALS ||
+      (isUnary && reserved_array(this._flags.last_token, newline_restricted_tokens) &&
+        !(this._flags.parent.mode === MODE.ObjectLiteral && this._flags.mode === MODE.Statement))) &&
+    has_newline_before(current_token)) {
+    // A prefix-only operator (or unary +/- after a newline-restricted keyword) cannot continue the preceding expression.
     this.handle_whitespace_and_comments(current_token);
     this.print_newline();
   } else {

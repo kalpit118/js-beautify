@@ -109,6 +109,7 @@ var path = require('path'),
         "comma_first": Boolean,
         "operator_position": ["before-newline", "after-newline", "preserve-newline"],
         "indent_empty_lines": Boolean,
+        "remove_comments": Boolean,
         "templating": [String, Array],
         // CSS-only
         "newline_between_rules": Boolean,
@@ -206,11 +207,13 @@ var path = require('path'),
         "file": ["--files"],
         "o": ["--outfile"],
         "r": ["--replace"],
-        "q": ["--quiet"]
+        "q": ["--quiet"],
         // no shorthand for "check"
         // no shorthand for "config"
         // no shorthand for "editorconfig"
         // no shorthand for "indent_empty_lines"
+        // no one-character shorthand for "remove_comments"; accept the dashed form
+        "remove-comments": ["--remove_comments"]
         // no shorthad for "templating"
     });
 
@@ -385,6 +388,7 @@ function usage(err) {
         '                                    [first newline in file, otherwise "\\n]',
         '  -n, --end-with-newline            End output with newline',
         '  --indent-empty-lines              Keep indentation on empty lines',
+        '  --remove-comments                 Remove comments (keeps beautify directives)',
         '  --templating                      List of templating languages (auto,none,angular,django,erb,handlebars,php,smarty)',
         '                                    ["auto", auto = none in JavaScript, auto = all except angular in html (and inline javascript/css)]',
         '  --editorconfig                    Use EditorConfig to set up the options'

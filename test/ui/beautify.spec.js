@@ -98,7 +98,8 @@ test.describe('beautify', () => {
       indent_inner_html: false,
       comma_first: false,
       e4x: false,
-      indent_empty_lines: false
+      indent_empty_lines: false,
+      remove_comments: false
     });
   });
 });
@@ -252,5 +253,24 @@ test.describe('languages', () => {
     await setEditorText(page, 'var%20a%3D1%3Bif(a)%7Bb()%7D');
     await clickBeautify(page);
     expect(await editorText(page)).toBe('var a = 1;\nif (a) {\n    b()\n}');
+  });
+
+  test('remove_comments checkbox strips comments while preserving regex and template strings', async ({ page }) => {
+    await openPage(page);
+    const jsSrc = '// leading\nx = /\\/\\//.test(s);\nconst t = `a\n\nb`;\ny(); /* trailing */';
+    await setEditorText(page, jsSrc);
+    await page.locator('#remove-comments').check();
+    await expect.poll(() => editorText(page)).toBe('x = /\\/\\//.test(s);\nconst t = `a\n\nb`;\ny();');
+    expect((await selectedOptions(page)).remove_comments).toBe(true);
+
+    await page.locator('#language').selectOption('css');
+    await setEditorText(page, '/* c */\ndiv /* d */:hover{color:red}');
+    await clickBeautify(page);
+    expect(await editorText(page)).toBe('div :hover {\n    color: red\n}');
+
+    await page.locator('#language').selectOption('html');
+    await setEditorText(page, '<!-- c --><div>Hello <!-- d -->world</div>');
+    await clickBeautify(page);
+    expect(await editorText(page)).toBe('<div>Hello world</div>');
   });
 });

@@ -70,7 +70,7 @@ var Tokenizer = function(input_string, options) {
     element_name: templatable_reader.until(/[\n\r\t >\/]/),
 
     angular_control_flow_start: pattern_reader.matching(/\@(?!let\b)[a-zA-Z]+[^({]*[({]/),
-    handlebars_comment: pattern_reader.starting_with(/{{!--/).until_after(/--}}/),
+    handlebars_comment: pattern_reader.starting_with(/\{\{~?!--/).until_after(/--~?\}\}/),
     handlebars: pattern_reader.starting_with(/{{/).until_after(/}}/),
     handlebars_open: pattern_reader.until(/[\n\r\t }]/),
     handlebars_raw_close: pattern_reader.until(/}}/),
@@ -152,16 +152,21 @@ Tokenizer.prototype._read_comment_or_cdata = function(c) { // jshint unused:fals
     // We treat all comments as literals, even more than preformatted tags
     // we only look for the appropriate closing marker
     if (peek1 === '!') {
-      resulting_string = this.__patterns.comment.read();
-
-      // only process directive on html comments
-      if (resulting_string) {
-        directives = directives_core.get_directives(resulting_string);
-        if (directives && directives.ignore === 'start') {
-          resulting_string += directives_core.readIgnored(this._input);
-        }
+      var abrupt = this._input.match(/<!---?>/g);
+      if (abrupt) {
+        resulting_string = abrupt[0];
       } else {
-        resulting_string = this.__patterns.cdata.read();
+        resulting_string = this.__patterns.comment.read();
+
+        // only process directive on html comments
+        if (resulting_string) {
+          directives = directives_core.get_directives(resulting_string);
+          if (directives && directives.ignore === 'start') {
+            resulting_string += directives_core.readIgnored(this._input);
+          }
+        } else {
+          resulting_string = this.__patterns.cdata.read();
+        }
       }
     }
 
@@ -219,12 +224,15 @@ Tokenizer.prototype._read_open_handlebars = function(c, open_token) {
   var resulting_string = null;
   var token = null;
   if (!open_token || open_token.type === TOKEN.CONTROL_FLOW_OPEN) {
-    if ((this._options.templating.includes('angular') || this._options.indent_handlebars) && c === '{' && this._input.peek(1) === '{') {
-      if (this._options.indent_handlebars && this._input.peek(2) === '!') {
+    if (c === '{' && this._input.peek(1) === '{') {
+      var is_comment_start = this._input.peek(2) === '!' ||
+        (this._input.peek(2) === '~' && this._input.peek(3) === '!');
+      if (is_comment_start && (this._options.indent_handlebars ||
+          (this._options.remove_comments && this._options.templating.includes('handlebars')))) {
         resulting_string = this.__patterns.handlebars_comment.read();
         resulting_string = resulting_string || this.__patterns.handlebars.read();
         token = this._create_token(TOKEN.COMMENT, resulting_string);
-      } else {
+      } else if (this._options.templating.includes('angular') || this._options.indent_handlebars) {
         resulting_string = this.__patterns.handlebars_open.read();
         token = this._create_token(TOKEN.TAG_OPEN, resulting_string);
       }
@@ -351,18 +359,39 @@ Tokenizer.prototype._read_raw_content = function(c, previous_token, open_token) 
   return null;
 };
 
+Tokenizer.prototype._is_html_script_tag = function(open_token, close_token) {
+  var token = open_token.next;
+  while (token && token.type !== TOKEN.EOF && token !== close_token) {
+    if (token.type === TOKEN.ATTRIBUTE && token.text === 'type' &&
+      token.next && token.next.type === TOKEN.EQUALS &&
+      token.next.next && token.next.next.type === TOKEN.VALUE) {
+      return /(text|application|dojo)\/(x-)?(html)/.test(token.next.next.text);
+    }
+    token = token.next;
+  }
+  return false;
+};
+
 Tokenizer.prototype._read_script_and_style = function(c, previous_token) { // jshint unused:false 
   if (previous_token.type === TOKEN.TAG_CLOSE && previous_token.opened.text[0] === '<' && previous_token.text[0] !== '/') {
     var tag_name = previous_token.opened.text.substr(1).toLowerCase();
     if (tag_name === 'script' || tag_name === 'style') {
       // Script and style tags are allowed to have comments wrapping their content
-      // or just have regular content.
-      var token = this._read_comment_or_cdata(c);
-      if (token) {
-        token.type = TOKEN.TEXT;
-        return token;
+      // or just have regular content. HTML script templates are formatted as HTML
+      // rather than wrapped JS/CSS, so keep leading comments inside their body.
+      var close_pattern = new RegExp('</' + tag_name + '[\\n\\r\\t ]*?>', 'ig');
+      if (!(tag_name === 'script' && this._is_html_script_tag(previous_token.opened, previous_token))) {
+        var token = this._read_comment_or_cdata(c);
+        if (token) {
+          if (this._input.hasNext() && !this._input.test(new RegExp('[\\n\\r\\t ]*</' + tag_name + '[\\n\\r\\t ]*?>', 'ig'))) {
+            var ws_after = this._input.read(/[\n\r\t ]*/g);
+            token.text += ws_after + this._input.readUntil(close_pattern);
+          }
+          token.type = TOKEN.TEXT;
+          return token;
+        }
       }
-      var resulting_string = this._input.readUntil(new RegExp('</' + tag_name + '[\\n\\r\\t ]*?>', 'ig'));
+      var resulting_string = this._input.readUntil(close_pattern);
       if (resulting_string) {
         return this._create_token(TOKEN.TEXT, resulting_string);
       }

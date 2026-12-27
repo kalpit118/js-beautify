@@ -641,10 +641,29 @@ test_cli_selector_separator()
     }
 }
 
+test_cli_remove_comments()
+{
+    JS_CLI=$1
+    CSS_CLI=$2
+    echo Testing remove-comments option...
+
+    RC_OUT=$(printf '// c\nvar a = 1;\n' | $JS_CLI --remove-comments -) && [ "$RC_OUT" = 'var a = 1;' ] || {
+        echo "[$JS_CLI --remove-comments] Output was not as expected: $RC_OUT"
+        exit 1
+    }
+    RC_OUT=$(printf '/* c */\na{color:red}\n' | $CSS_CLI --remove-comments -) && [ "$RC_OUT" = $'a {\n    color: red\n}' ] || {
+        echo "[$CSS_CLI --remove-comments] Output was not as expected: $RC_OUT"
+        exit 1
+    }
+}
+
 main() {
 
     test_cli_selector_separator "$SCRIPT_DIR/../../../tools/python-dev css-beautify"
     test_cli_selector_separator "$SCRIPT_DIR/../../../tools/python-rel css-beautify"
+
+    test_cli_remove_comments "$SCRIPT_DIR/../../../tools/python-dev js-beautify" "$SCRIPT_DIR/../../../tools/python-dev css-beautify"
+    test_cli_remove_comments "$SCRIPT_DIR/../../../tools/python-rel js-beautify" "$SCRIPT_DIR/../../../tools/python-rel css-beautify"
 
     test_cli_common js-beautify "$SCRIPT_DIR/../../../tools/python-dev css-beautify"
     test_cli_common js-beautify "$SCRIPT_DIR/../../../tools/python-rel css-beautify"

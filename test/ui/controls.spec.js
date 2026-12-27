@@ -202,6 +202,7 @@ test.describe('settings persistence', () => {
     await page.locator('#wrap-line-length').selectOption('80');
     await page.locator('#language').selectOption('css');
     await page.locator('#comma-first').check();
+    await page.locator('#remove-comments').check();
     await page.locator('#space-before-conditional').uncheck();
     await page.locator('#additional-options').fill('{"indent_level": 0}');
     await clickBeautify(page);
@@ -214,6 +215,7 @@ test.describe('settings persistence', () => {
       'wrap-line-length': '80',
       'language': 'css',
       'comma-first': 'on',
+      'remove-comments': 'on',
       'space-before-conditional': 'off',
       'e4x': 'off'
     });
@@ -226,6 +228,7 @@ test.describe('settings persistence', () => {
     await expect(page.locator('#wrap-line-length')).toHaveValue('80');
     await expect(page.locator('#language')).toHaveValue('css');
     await expect(page.locator('#comma-first')).toBeChecked();
+    await expect(page.locator('#remove-comments')).toBeChecked();
     await expect(page.locator('#space-before-conditional')).not.toBeChecked();
     await expect(page.locator('#e4x')).not.toBeChecked();
     await expect(page.locator('#additional-options')).toHaveValue('{"indent_level": 0}');

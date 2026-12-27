@@ -4,6 +4,7 @@ from .options import BeautifierOptions
 from .tokenizer import Tokenizer
 from .tokenizer import TOKEN
 from jsbeautifier.core.output import Output
+from jsbeautifier.core.tokenstream import TokenStream
 from cssbeautifier.__version__ import __version__
 
 #
@@ -72,6 +73,110 @@ CSS beautifier (https://beautifier.io/)
         return 0
 
 
+CSS_MATH_FNS = {
+    "calc",
+    "min",
+    "max",
+    "clamp",
+    "-webkit-calc",
+    "-moz-calc",
+}
+
+CSS_SELECTOR_PSEUDO_FNS = {
+    "is",
+    "not",
+    "where",
+    "has",
+    "matches",
+    "-webkit-any",
+    "-moz-any",
+    "host",
+    "host-context",
+    "slotted",
+    "nth-child",
+    "nth-last-child",
+}
+
+
+def is_removable_css_comment(token):
+    return (
+        token.type == TOKEN.COMMENT or token.type == TOKEN.BLOCK_COMMENT
+    ) and not token.directives
+
+
+def is_comment_separated_equals(prev, next):
+    return (
+        next.type == TOKEN.EQUALS
+        and prev is not None
+        and prev.text in (">", "<", "~", "|", "^", "$", "*", "!")
+    )
+
+
+def needs_space_between_css_tokens(prev, next, in_selector, in_math_fn):
+    if prev is None or prev.type == TOKEN.START or next is None or next.type == TOKEN.EOF:
+        return False
+    pt = prev.text
+    nt = next.text
+    if not pt or not nt:
+        return False
+    if prev.type == TOKEN.COLON and next.type == TOKEN.COLON:
+        return True
+    if is_comment_separated_equals(prev, next):
+        return True
+    if prev.type == TOKEN.OPERATOR and pt == "/" and nt == "*":
+        return True
+    if in_math_fn and (
+        (next.type == TOKEN.OPERATOR and nt == "+")
+        or (prev.type == TOKEN.OPERATOR and pt == "+")
+    ):
+        return True
+    prev_is_ident_like = prev.type in (TOKEN.WORD, TOKEN.VARIABLE, TOKEN.AT_KEYWORD)
+    next_is_ident_like = next.type in (TOKEN.WORD, TOKEN.VARIABLE, TOKEN.AT_KEYWORD)
+    if prev_is_ident_like and next_is_ident_like:
+        if not in_selector:
+            return True
+        if nt[0] not in (".", "#") or re.match(r"^\.\d", nt):
+            return True
+    return False
+
+
+def annotate_css_block_opens(tokens):
+    token = None
+    while tokens.hasNext():
+        token = tokens.next()
+    tokens.restart()
+
+    block_opens = False
+    unmatched_parens = 0
+
+    while token is not None and token.type != TOKEN.START:
+        structure = ""
+        if token.type in (
+            TOKEN.BLOCK_OPEN,
+            TOKEN.BLOCK_CLOSE,
+            TOKEN.SEMICOLON,
+            TOKEN.PAREN_OPEN,
+            TOKEN.PAREN_CLOSE,
+        ):
+            structure = token.text
+        elif (
+            token.type == TOKEN.BLOCK_COMMENT
+            and token.directives
+            and token.directives.get("ignore") == "start"
+        ):
+            structure = token.text
+        token.block_opens_ahead = block_opens and unmatched_parens == 0
+        for c in reversed(structure):
+            if c in ("{", "}", ";"):
+                block_opens = c == "{"
+                unmatched_parens = 0
+            elif c == ")":
+                unmatched_parens += 1
+            elif c == "(" and unmatched_parens > 0:
+                unmatched_parens -= 1
+        token = token.previous
+
+
 class Beautifier:
     def __init__(self, source_text, opts=default_options()):
         self._source_text = source_text or ""
@@ -132,6 +237,99 @@ class Beautifier:
 
     # _____________________--------------------_____________________
 
+    def _filter_comments(self, tokens):
+        if not self._options.remove_comments:
+            return tokens
+        annotate_css_block_opens(tokens)
+
+        filtered = TokenStream()
+        prev_kept = tokens.peek().previous
+        removed_any = False
+        removed_newlines = 0
+        removed_block_newline = False
+        removed_whitespace = ""
+        removed_full_whitespace = ""
+        math_fn_stack = []
+        selector_fn_stack = []
+
+        for token in tokens:
+            if is_removable_css_comment(token):
+                removed_any = True
+                if token.newlines > removed_newlines:
+                    removed_newlines = token.newlines
+                if token.type == TOKEN.BLOCK_COMMENT and lineBreak.search(token.text):
+                    removed_block_newline = True
+                if not removed_full_whitespace and token.full_whitespace_before:
+                    removed_full_whitespace = token.full_whitespace_before
+                if not removed_whitespace and token.whitespace_before:
+                    removed_whitespace = token.whitespace_before
+            else:
+                in_math_fn = bool(math_fn_stack and math_fn_stack[-1])
+                in_selector = (
+                    token.block_opens_ahead
+                    if not math_fn_stack
+                    else selector_fn_stack[-1]
+                )
+
+                if removed_any:
+                    if (
+                        in_math_fn
+                        and token.type == TOKEN.OPERATOR
+                        and token.text == "+"
+                    ):
+                        token.space_after_math_op = True
+                    newlines = max(removed_newlines, token.newlines)
+                    token.newlines = newlines
+                    if newlines > 0:
+                        token.full_whitespace_before = (
+                            "\n" * newlines + token.whitespace_before
+                        )
+                    elif removed_block_newline:
+                        token.full_whitespace_before = "\n" + token.whitespace_before
+                    elif removed_full_whitespace or token.full_whitespace_before:
+                        if not token.full_whitespace_before:
+                            token.full_whitespace_before = removed_full_whitespace
+                        if not token.whitespace_before:
+                            token.whitespace_before = removed_whitespace
+                    elif token.type != TOKEN.EOF and needs_space_between_css_tokens(
+                        prev_kept, token, in_selector, in_math_fn
+                    ):
+                        token.full_whitespace_before = " "
+                        token.whitespace_before = " "
+                    removed_any = False
+                    removed_newlines = 0
+                    removed_block_newline = False
+                    removed_whitespace = ""
+                    removed_full_whitespace = ""
+                if token.type == TOKEN.PAREN_OPEN:
+                    fn_name = (
+                        prev_kept.text.lower()
+                        if prev_kept.type == TOKEN.WORD
+                        else ""
+                    )
+                    is_math_fn = fn_name in CSS_MATH_FNS or (
+                        prev_kept.type == TOKEN.PAREN_OPEN and in_math_fn
+                    )
+                    is_selector_fn = (
+                        prev_kept.previous is not None
+                        and prev_kept.previous.type == TOKEN.COLON
+                        and fn_name in CSS_SELECTOR_PSEUDO_FNS
+                    ) or (
+                        prev_kept.type == TOKEN.PAREN_OPEN
+                        and bool(selector_fn_stack and selector_fn_stack[-1])
+                    )
+                    math_fn_stack.append(is_math_fn)
+                    selector_fn_stack.append(is_selector_fn)
+                elif token.type == TOKEN.PAREN_CLOSE and math_fn_stack:
+                    math_fn_stack.pop()
+                    selector_fn_stack.pop()
+                token.previous = prev_kept
+                prev_kept.next = token
+                filtered.add(token)
+                prev_kept = token
+
+        return filtered
+
     def beautify(self):
         if self._options.disabled:
             return self._source_text
@@ -151,7 +349,9 @@ class Beautifier:
         baseIndentString = re.search("^[\t ]*", source_text).group(0)
 
         self._output = Output(self._options, baseIndentString)
-        self._tokens = Tokenizer(source_text, self._options).tokenize()
+        self._tokens = self._filter_comments(
+            Tokenizer(source_text, self._options).tokenize()
+        )
         self.look_ahead()
         self._indentLevel = 0
         self._nestedLevel = 0
@@ -556,6 +756,7 @@ class Beautifier:
         self.preserve_single_space()
         self.print_token(token)
         self.skip_whitespace(True)
+        self.preserve_grid_row()
 
     # QUIRK: this adds a space even if there was none, so '"a"+b' becomes '"a" +b'
     def add_space_after_string(self):
@@ -713,13 +914,22 @@ class Beautifier:
             self.print_token(token)
         else:
             self.handle_word(token)
+            if getattr(token, "space_after_math_op", False):
+                self._output.space_before_token = True
 
     def handle_equals(self, token):
-        # no whitespace before or after
+        # Keep space before '=' when it was separated from an operator token
+        # (prevents '~ =', '> =', '< =' from fusing into '~=', '>=', '<=').
+        previous = token.previous
+        if (
+            token.full_whitespace_before
+            and previous is not None
+            and previous.text in (">", "<", "~", "|", "^", "$", "*", "!")
+        ):
+            self._output.space_before_token = True
         self.print_token(token)
 
         # scss comparison operators (==, !=, <=, >=) keep the space after them
-        previous = token.previous
         if (
             previous.type != TOKEN.EQUALS
             and previous.type != TOKEN.EXCLAMATION

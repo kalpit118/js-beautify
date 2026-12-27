@@ -583,11 +583,31 @@ class Tokenizer(BaseTokenizer):
             and self.__is_postfix_increment(previous_token)
         ):
             return False
+        is_dot_member = (
+            previous_token.previous is not None
+            and previous_token.previous.type == TOKEN.DOT
+        )
         return (
             (
                 previous_token.type == TOKEN.RESERVED
                 and previous_token.text
-                in {"return", "case", "throw", "else", "do", "typeof", "yield"}
+                in {
+                    "return",
+                    "case",
+                    "throw",
+                    "else",
+                    "do",
+                    "typeof",
+                    "yield",
+                    "await",
+                    "default",
+                    "new",
+                }
+            )
+            or (
+                not is_dot_member
+                and previous_token.type == TOKEN.WORD
+                and previous_token.text in {"void", "delete"}
             )
             or (
                 previous_token.type == TOKEN.END_EXPR

@@ -3383,7 +3383,208 @@ exports.test_data = {
         output: 'a,{{separator}}b {}\n\nc,{{separator}}d {\n    e: f\n}'
       }]
     }, {
-
+      name: "remove_comments",
+      description: "https://github.com/beautifier/js-beautify/issues/2331",
+      options: [{ name: "remove_comments", value: "true" }],
+      tests: [{
+        comment: 'basic block and single-line comments',
+        input: [
+          '/* header */',
+          'a {',
+          '    color: red; /* inline */',
+          '    // scss comment',
+          '    margin: 0;',
+          '}'
+        ],
+        output: [
+          'a {',
+          '    color: red;',
+          '    margin: 0;',
+          '}'
+        ]
+      }, {
+        comment: 'descendant combinator space preserved when comment had leading space',
+        input: 'div /* c */:hover { color: red }',
+        output: 'div :hover {\n    color: red\n}'
+      }, {
+        comment: 'no space added when comment had no surrounding whitespace',
+        input: 'div/*c*/:hover { color: red }\n.a/*c*/.b { color: blue }\na/*c*/#b { color: green }',
+        output: 'div:hover {\n    color: red\n}\n.a.b {\n    color: blue\n}\na#b {\n    color: green\n}'
+      }, {
+        comment: 'token merging prevented between value tokens and operators',
+        input: 'a {\n    margin: 10px/*c*/20px;\n    border: 1px/*c*/solid/*c*/red;\n}',
+        output: 'a {\n    margin: 10px 20px;\n    border: 1px solid red;\n}'
+      }, {
+        comment: 'urls and strings with comment-like sequences are preserved',
+        input: 'a {\n    content: "/* keep */ // keep"; /* drop */\n    background: url(https://example.com/a/*b*/c.png);\n}',
+        output: 'a {\n    content: "/* keep */ // keep";\n    background: url(https://example.com/a/*b*/c.png);\n}'
+      }, {
+        comment: 'empty ruleset with only comments collapses cleanly',
+        input: 'a {\n    /* empty */\n}',
+        output: 'a {}'
+      }, {
+        comment: 'trailing comment inside nested rule does not add extra blank line',
+        input: '.parent {\n    .child {\n        color: red;\n    }\n    /* trailing */\n}',
+        output: '.parent {\n    .child {\n        color: red;\n    }\n}'
+      }, {
+        comment: 'semicolon followed by single-line comment still breaks line',
+        input: 'a {\n    color: red; // comment\n    margin: 0;\n}',
+        output: 'a {\n    color: red;\n    margin: 0;\n}'
+      }, {
+        comment: 'grid-template-areas preserves row newlines after removed comment',
+        input: 'a {\n    grid-template-areas:\n        "a b" /* row 1 */\n        "c d";\n}',
+        output: 'a {\n    grid-template-areas:\n        "a b"\n        "c d";\n}'
+      }, {
+        comment: 'SCSS interpolation with comment',
+        input: 'a {\n    width: #{ /* c */ $w };\n}',
+        output: 'a {\n    width: #{ $w };\n}'
+      }, {
+        comment: 'beautify ignore directive is preserved',
+        input: '/* remove */\n/* beautify ignore:start */\n/* keep */\na{color:red}\n/* beautify ignore:end */\n/* remove */',
+        output: '/* beautify ignore:start */\n/* keep */\na{color:red}\n/* beautify ignore:end */'
+      }, {
+        comment: 'consecutive blank lines around removed comments collapse to one',
+        input: 'a {\n    color: red;\n}\n\n/* c1 */\n\n/* c2 */\n\nb {\n    color: blue;\n}',
+        output: 'a {\n    color: red;\n}\nb {\n    color: blue;\n}'
+      }, {
+        comment: 'comment-only CSS returns empty string',
+        input: '/* only comment */\n// line comment',
+        output: ''
+      }, {
+        comment: 'unclosed block comment at EOF is removed',
+        input: 'a { color: red } /* unclosed',
+        output: 'a {\n    color: red\n}'
+      }, {
+        comment: 'declaration value spacing vs selector concatenation',
+        input: [
+          'a {',
+          '    border: 1px solid/*c*/#fff;',
+          '    padding: 1px/*c*/.5rem;',
+          '    width: 10/*c*/px;',
+          '    height: 100/*c*/%;',
+          '}',
+          '.p {',
+          '    border: 1px solid/*c*/#fff;',
+          '    .c/*c*/#d {',
+          '        color: red;',
+          '    }',
+          '}',
+          ':is(.a/*c*/.b) {',
+          '    color: blue;',
+          '}'
+        ],
+        output: [
+          'a {',
+          '    border: 1px solid #fff;',
+          '    padding: 1px .5rem;',
+          '    width: 10 px;',
+          '    height: 100 %;',
+          '}',
+          '.p {',
+          '    border: 1px solid #fff;',
+          '    .c#d {',
+          '        color: red;',
+          '    }',
+          '}',
+          ':is(.a.b) {',
+          '    color: blue;',
+          '}'
+        ]
+      }, {
+        comment: 'operator before equals separated by comment does not fuse',
+        input: [
+          'a[x~/*c*/=y] {}',
+          '@media (width >/*c*/= 100px) {}',
+          '@media (width </*c*/= 100px) {}',
+          'a:/*c*/:before {}'
+        ],
+        output: [
+          'a[x~ =y] {}',
+          '@media (width > = 100px) {}',
+          '@media (width < = 100px) {}',
+          'a: :before {}'
+        ]
+      }, {
+        comment: 'calc math function keeps spacing around + when comment removed',
+        input: [
+          'a {',
+          '    width: calc(10px/*c*/+5px);',
+          '    height: calc(10px/*c*/+/*c*/5px);',
+          '    min-width: calc(10px/*c*/-/*c*/5px);',
+          '    max-width: calc(10px/*c*/- 5px);',
+          '    x: 1 / /*c*/ * 2;',
+          '}',
+          'a:nth-child(2n/*c*/+1) {}'
+        ],
+        output: [
+          'a {',
+          '    width: calc(10px + 5px);',
+          '    height: calc(10px + 5px);',
+          '    min-width: calc(10px - 5px);',
+          '    max-width: calc(10px - 5px);',
+          '    x: 1 / * 2;',
+          '}',
+          'a:nth-child(2n+1) {}'
+        ]
+      }, {
+        comment: 'nth-child / nth-last-child selector lists, multiline block comments in grid-template-areas, scss maps, empty comments',
+        input: [
+          'a:nth-child(2n of .a/*c*/.b) {}',
+          'a:nth-last-child(2n of .a/*c*/#b) {}',
+          'a {',
+          '    grid-template-areas: "a b" /*\n*/ "c d";',
+          '    grid-column: 1 /*c*/ / /*c*/ 3;',
+          '    color: red /* c */ !important;',
+          '}',
+          'b { /*\n*/ color: blue; }',
+          '$m: (k: 1, /* c */ k2: 2);',
+          '/**/c { /**/ color: green; /**/ }'
+        ],
+        output: [
+          'a:nth-child(2n of .a.b) {}',
+          'a:nth-last-child(2n of .a#b) {}',
+          'a {',
+          '    grid-template-areas: "a b"\n        "c d";',
+          '    grid-column: 1 / 3;',
+          '    color: red !important;',
+          '}',
+          'b {\n    color: blue;\n}',
+          '$m: (\n    k: 1,\n    k2: 2\n);',
+          'c {\n    color: green;\n}'
+        ]
+      }]
+    }, {
+      name: "remove_comments with newline_between_rules true",
+      description: "consecutive blank lines around removed comments collapse to one",
+      options: [
+        { name: "remove_comments", value: "true" },
+        { name: "newline_between_rules", value: "true" }
+      ],
+      tests: [{
+        input: 'a {\n    color: red;\n}\n\n/* c1 */\n\n/* c2 */\n\nb {\n    color: blue;\n}',
+        output: 'a {\n    color: red;\n}\n\nb {\n    color: blue;\n}'
+      }, {
+        input: '.parent {\n    .child {\n        color: red;\n    }\n    /* trailing */\n}',
+        output: '.parent {\n    .child {\n        color: red;\n    }\n}'
+      }]
+    }, {
+      name: "remove_comments with selector_separator none",
+      description: "",
+      options: [
+        { name: "remove_comments", value: "true" },
+        { name: "selector_separator", value: "'none'" }
+      ],
+      tests: [{
+        input: 'a, /* c */\nb { color: red }',
+        output: 'a,b {\n    color: red\n}'
+      }]
+    }, {
+      name: "remove_comments false (default) leaves comments intact",
+      description: "",
+      options: [{ name: "remove_comments", value: "false" }],
+      tests: [{
+        unchanged: '/* keep */\na {\n    color: red;\n}'
+      }]
     }
   ]
 };

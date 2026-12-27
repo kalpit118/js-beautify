@@ -30,6 +30,7 @@
 
 var Options = require('./options').Options;
 var Output = require('../core/output').Output;
+var TokenStream = require('../core/tokenstream').TokenStream;
 var Tokenizer = require('./tokenizer').Tokenizer;
 var TOKEN = require('./tokenizer').TOKEN;
 
@@ -112,6 +113,196 @@ Beautifier.prototype.outdent = function() {
 
 /*_____________________--------------------_____________________*/
 
+var CSS_MATH_FNS = {
+  "calc": true,
+  "min": true,
+  "max": true,
+  "clamp": true,
+  "-webkit-calc": true,
+  "-moz-calc": true
+};
+
+var CSS_SELECTOR_PSEUDO_FNS = {
+  "is": true,
+  "not": true,
+  "where": true,
+  "has": true,
+  "matches": true,
+  "-webkit-any": true,
+  "-moz-any": true,
+  "host": true,
+  "host-context": true,
+  "slotted": true,
+  "nth-child": true,
+  "nth-last-child": true
+};
+
+function is_removable_css_comment(token) {
+  return (token.type === TOKEN.COMMENT || token.type === TOKEN.BLOCK_COMMENT) && !token.directives;
+}
+
+function is_comment_separated_equals(prev, next) {
+  return next.type === TOKEN.EQUALS && prev &&
+    (prev.text === '>' || prev.text === '<' || '~|^$*!'.indexOf(prev.text) !== -1);
+}
+
+function needs_space_between_css_tokens(prev, next, in_selector, in_math_fn) {
+  if (!prev || prev.type === TOKEN.START || !next || next.type === TOKEN.EOF) {
+    return false;
+  }
+  var pt = prev.text;
+  var nt = next.text;
+  if (!pt || !nt) {
+    return false;
+  }
+  if (prev.type === TOKEN.COLON && next.type === TOKEN.COLON) {
+    return true;
+  }
+  if (is_comment_separated_equals(prev, next)) {
+    return true;
+  }
+  if (prev.type === TOKEN.OPERATOR && pt === '/' && nt === '*') {
+    return true;
+  }
+  if (in_math_fn && ((next.type === TOKEN.OPERATOR && nt === '+') || (prev.type === TOKEN.OPERATOR && pt === '+'))) {
+    return true;
+  }
+  var prev_is_ident_like = prev.type === TOKEN.WORD || prev.type === TOKEN.VARIABLE || prev.type === TOKEN.AT_KEYWORD;
+  var next_is_ident_like = next.type === TOKEN.WORD || next.type === TOKEN.VARIABLE || next.type === TOKEN.AT_KEYWORD;
+  if (prev_is_ident_like && next_is_ident_like) {
+    if (!in_selector) {
+      return true;
+    }
+    var first = nt.charAt(0);
+    if ((first !== '.' && first !== '#') || /^\.\d/.test(nt)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function annotate_css_block_opens(tokens) {
+  var token = null;
+  while (tokens.hasNext()) {
+    token = tokens.next();
+  }
+  tokens.restart();
+
+  var block_opens = false;
+  var unmatched_parens = 0;
+
+  while (token && token.type !== TOKEN.START) {
+    var structure = '';
+    if (token.type === TOKEN.BLOCK_OPEN || token.type === TOKEN.BLOCK_CLOSE ||
+      token.type === TOKEN.SEMICOLON || token.type === TOKEN.PAREN_OPEN ||
+      token.type === TOKEN.PAREN_CLOSE) {
+      structure = token.text;
+    } else if (token.type === TOKEN.BLOCK_COMMENT && token.directives && token.directives.ignore === 'start') {
+      structure = token.text;
+    }
+    token.block_opens_ahead = block_opens && unmatched_parens === 0;
+    for (var i = structure.length - 1; i >= 0; i--) {
+      var c = structure.charAt(i);
+      if (c === '{' || c === '}' || c === ';') {
+        block_opens = c === '{';
+        unmatched_parens = 0;
+      } else if (c === ')') {
+        unmatched_parens++;
+      } else if (c === '(' && unmatched_parens > 0) {
+        unmatched_parens--;
+      }
+    }
+    token = token.previous;
+  }
+}
+
+Beautifier.prototype._filter_comments = function(tokens) {
+  if (!this._options.remove_comments) {
+    return tokens;
+  }
+  annotate_css_block_opens(tokens);
+
+  var filtered = new TokenStream();
+  var prev_kept = tokens.peek().previous;
+  var removed_any = false;
+  var removed_newlines = 0;
+  var removed_block_newline = false;
+  var removed_whitespace = '';
+  var removed_full_whitespace = '';
+  var math_fn_stack = [];
+  var selector_fn_stack = [];
+
+  var token = tokens.next();
+  while (token) {
+    if (is_removable_css_comment(token)) {
+      removed_any = true;
+      if (token.newlines > removed_newlines) {
+        removed_newlines = token.newlines;
+      }
+      if (token.type === TOKEN.BLOCK_COMMENT && lineBreak.test(token.text)) {
+        removed_block_newline = true;
+      }
+      if (!removed_full_whitespace && token.full_whitespace_before) {
+        removed_full_whitespace = token.full_whitespace_before;
+      }
+      if (!removed_whitespace && token.whitespace_before) {
+        removed_whitespace = token.whitespace_before;
+      }
+    } else {
+      var in_math_fn = math_fn_stack.length > 0 && math_fn_stack[math_fn_stack.length - 1];
+      var in_selector = math_fn_stack.length === 0 ?
+        token.block_opens_ahead :
+        selector_fn_stack[selector_fn_stack.length - 1];
+
+      if (removed_any) {
+        if (in_math_fn && token.type === TOKEN.OPERATOR && token.text === '+') {
+          token.space_after_math_op = true;
+        }
+        var newlines = Math.max(removed_newlines, token.newlines);
+        token.newlines = newlines;
+        if (newlines > 0) {
+          token.full_whitespace_before = '\n'.repeat(newlines) + token.whitespace_before;
+        } else if (removed_block_newline) {
+          token.full_whitespace_before = '\n' + token.whitespace_before;
+        } else if (removed_full_whitespace || token.full_whitespace_before) {
+          if (!token.full_whitespace_before) {
+            token.full_whitespace_before = removed_full_whitespace;
+          }
+          if (!token.whitespace_before) {
+            token.whitespace_before = removed_whitespace;
+          }
+        } else if (token.type !== TOKEN.EOF && needs_space_between_css_tokens(prev_kept, token, in_selector, in_math_fn)) {
+          token.full_whitespace_before = ' ';
+          token.whitespace_before = ' ';
+        }
+        removed_any = false;
+        removed_newlines = 0;
+        removed_block_newline = false;
+        removed_whitespace = '';
+        removed_full_whitespace = '';
+      }
+      if (token.type === TOKEN.PAREN_OPEN) {
+        var fn_name = prev_kept.type === TOKEN.WORD ? prev_kept.text.toLowerCase() : '';
+        var is_math_fn = CSS_MATH_FNS.hasOwnProperty(fn_name) || (prev_kept.type === TOKEN.PAREN_OPEN && in_math_fn);
+        var is_selector_fn = (prev_kept.previous && prev_kept.previous.type === TOKEN.COLON && CSS_SELECTOR_PSEUDO_FNS.hasOwnProperty(fn_name)) ||
+          (prev_kept.type === TOKEN.PAREN_OPEN && selector_fn_stack.length > 0 && selector_fn_stack[selector_fn_stack.length - 1]);
+        math_fn_stack.push(is_math_fn);
+        selector_fn_stack.push(is_selector_fn);
+      } else if (token.type === TOKEN.PAREN_CLOSE && math_fn_stack.length > 0) {
+        math_fn_stack.pop();
+        selector_fn_stack.pop();
+      }
+      token.previous = prev_kept;
+      prev_kept.next = token;
+      filtered.add(token);
+      prev_kept = token;
+    }
+    token = tokens.next();
+  }
+
+  return filtered;
+};
+
 Beautifier.prototype.beautify = function() {
   if (this._options.disabled) {
     return this._source_text;
@@ -134,7 +325,7 @@ Beautifier.prototype.beautify = function() {
   var baseIndentString = source_text.match(/^[\t ]*/)[0];
 
   this._output = new Output(this._options, baseIndentString);
-  this._tokens = new Tokenizer(source_text, this._options).tokenize();
+  this._tokens = this._filter_comments(new Tokenizer(source_text, this._options).tokenize());
   this.look_ahead();
   this._indentLevel = 0;
   this._nestedLevel = 0;
@@ -581,6 +772,7 @@ Beautifier.prototype.handle_string = function(token) {
   this.preserve_single_space();
   this.print_token(token);
   this.skip_whitespace(true);
+  this.preserve_grid_row();
 };
 
 // QUIRK: this adds a space even if there was none, so '"a"+b' becomes '"a" +b'
@@ -720,15 +912,23 @@ Beautifier.prototype.handle_operator = function(token) {
     this.print_token(token);
   } else {
     this.handle_word(token);
+    if (token.space_after_math_op) {
+      this._output.space_before_token = true;
+    }
   }
 };
 
 Beautifier.prototype.handle_equals = function(token) {
-  // no whitespace before or after
+  // Keep space before '=' when it was separated from an operator token
+  // (prevents '~ =', '> =', '< =' from fusing into '~=', '>=', '<=').
+  var previous = token.previous;
+  if (token.full_whitespace_before && previous &&
+    (previous.text === '>' || previous.text === '<' || '~|^$*!'.indexOf(previous.text) !== -1)) {
+    this._output.space_before_token = true;
+  }
   this.print_token(token);
 
   // scss comparison operators (==, !=, <=, >=) keep the space after them
-  var previous = token.previous;
   if (previous.type !== TOKEN.EQUALS && previous.type !== TOKEN.EXCLAMATION &&
     previous.text !== '<' && previous.text !== '>') {
     this.skip_whitespace(false);

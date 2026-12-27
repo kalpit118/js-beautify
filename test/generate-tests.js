@@ -160,7 +160,7 @@ function set_formatters(data, test_method, comment_mark) {
         throw "Only one test input field allowed (input, input_, or unchanged): " + input;
       } else if (output && isStringOrArray(this.unchanged)) {
         throw "Cannot specify 'output' with 'unchanged' test input: " + input;
-      } else if (!output && !isStringOrArray(this.unchanged)) {
+      } else if (output === null && !isStringOrArray(this.unchanged)) {
         throw "Neither 'output' nor 'unchanged' specified for test input: " + input;
       } else if (input === output) {
         // Raw input and output can be the same, just omit output.
@@ -169,7 +169,7 @@ function set_formatters(data, test_method, comment_mark) {
 
       input = getTestString(render(input));
 
-      if (output) {
+      if (output !== null) {
         output = getTestString(render(output));
       } else {
         output = '';

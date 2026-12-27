@@ -80,6 +80,7 @@ Output options:
                                    Do not print empty line between rules.
       --space-around-combinator    Print spaces around combinator.
       --indent-empty-lines         Keep indentation on empty lines
+      --remove-comments            Remove comments (keeps beautify directives)
  -r,  --replace                    Write output in-place, replacing input
  -o,  --outfile=FILE               Specify a file to output to (default stdout)
       --check                      Only check if input is already beautified. Writes nothing,
@@ -129,6 +130,7 @@ def main():
                 "disable-newline-between-rules",
                 "space-around-combinator",
                 "indent-empty-lines",
+                "remove-comments",
             ],
         )
     except getopt.GetoptError as ex:
@@ -182,6 +184,8 @@ def main():
             css_options.space_around_combinator = True
         elif opt in ("--indent-empty-lines",):
             css_options.indent_empty_lines = True
+        elif opt in ("--remove-comments",):
+            css_options.remove_comments = True
         elif opt in ("--editorconfig",):
             css_options.editorconfig = True
 
